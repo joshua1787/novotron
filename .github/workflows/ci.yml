@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Cache Go tools and modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/go-build
+            .cache/gomod
+            bin
+          key: ${{ runner.os }}-go-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Start dev services
+        run: make up
+
+      - name: Run CI checks
+        run: make ci
+
+      - name: Run migrations
+        run: make migrate
+        env:
+          DATABASE_URL: postgres://novotron_admin:change-me-dev@localhost:5432/novotron?sslmode=disable
+
+      - name: Stop dev services
+        if: always()
+        run: make down

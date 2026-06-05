@@ -5,3 +5,4 @@ This file records completed build-manual steps.
 M0.1 ✅ Initialize monorepo skeleton (2026-06-05)
 M0.2 ✅ Dev infrastructure via docker-compose (2026-06-05)
 M0.3 ✅ Makefile autonomous control surface (2026-06-05)
+M0.4 ✅ CI pipeline (2026-06-05)

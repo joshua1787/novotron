@@ -34,16 +34,24 @@ GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cach
 .PHONY: up down migrate migrate-down sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy ci tools
 
 up:
-	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
 
 down:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
 
 migrate: $(GOOSE)
-	"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" up
+	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
+		"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" up; \
+	else \
+		echo "goose migrations not present yet; skipping"; \
+	fi
 
 migrate-down: $(GOOSE)
-	"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" down
+	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
+		"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" down; \
+	else \
+		echo "goose migrations not present yet; skipping"; \
+	fi
 
 sqlc: $(SQLC)
 	@if [ -f "$(SQLC_CONFIG)" ]; then \
