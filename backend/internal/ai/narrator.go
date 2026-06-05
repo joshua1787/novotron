@@ -13,6 +13,8 @@ const (
 	ProviderFake = "fake"
 	// ProviderAnthropic selects the Claude Messages API narrator.
 	ProviderAnthropic = "anthropic"
+	// ProviderTemplate marks deterministic fallback narration.
+	ProviderTemplate = "template"
 
 	// DefaultAnthropicModel is the default Claude Haiku model used for narration.
 	DefaultAnthropicModel = "claude-3-5-haiku-latest"
@@ -35,9 +37,11 @@ type Finding struct {
 
 // Narration is provider output plus metadata useful for audit and tests.
 type Narration struct {
-	Text     string
-	Provider string
-	Model    string
+	Text           string
+	Provider       string
+	Model          string
+	Fallback       bool
+	FallbackReason string
 }
 
 // Narrator turns one structured finding into plain language.

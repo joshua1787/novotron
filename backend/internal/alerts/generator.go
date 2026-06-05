@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"novotron/backend/internal/ai"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/rules"
 )
@@ -35,6 +36,7 @@ type RuleEvaluator interface {
 type Generator struct {
 	database *db.DB
 	rules    RuleEvaluator
+	narrator ai.Narrator
 	now      func() time.Time
 }
 
@@ -52,6 +54,14 @@ func NewGenerator(database *db.DB, ruleEngine RuleEvaluator) *Generator {
 		rules:    ruleEngine,
 		now:      time.Now,
 	}
+}
+
+// NewGeneratorWithNarrator creates an alert generator with AI narration enabled for findings.
+func NewGeneratorWithNarrator(database *db.DB, ruleEngine RuleEvaluator, narrator ai.Narrator) *Generator {
+	generator := NewGenerator(database, ruleEngine)
+	generator.narrator = narrator
+
+	return generator
 }
 
 // HandleJob decodes a worker payload and processes either one signal or one rule window.
@@ -196,7 +206,7 @@ func (g *Generator) CreateAlertsForFindings(ctx context.Context, findings []rule
 
 	generated := make([]GeneratedAlert, 0, len(findings))
 	for _, finding := range findings {
-		alert, evidenceIDs, logicalKey, err := findingToAlert(finding)
+		alert, evidenceIDs, logicalKey, err := g.alertForFinding(ctx, finding)
 		if err != nil {
 			return nil, err
 		}
@@ -222,6 +232,26 @@ func (g *Generator) currentTime() time.Time {
 	}
 
 	return time.Now().UTC()
+}
+
+func (g *Generator) alertForFinding(ctx context.Context, finding rules.Finding) (Alert, []string, string, error) {
+	alert, evidenceIDs, logicalKey, err := findingToAlert(finding)
+	if err != nil {
+		return Alert{}, nil, "", err
+	}
+
+	narration := ai.NarrateValidated(ctx, g.narrator, narrationFinding(finding))
+	alert.SummaryText = narration.Text
+	if evidence, ok := alert.Evidence.(map[string]any); ok {
+		evidence["narration"] = map[string]any{
+			"provider":        narration.Provider,
+			"model":           narration.Model,
+			"fallback":        narration.Fallback,
+			"fallback_reason": narration.FallbackReason,
+		}
+	}
+
+	return alert, evidenceIDs, logicalKey, nil
 }
 
 type signalPayload struct {
@@ -376,6 +406,15 @@ func findingToAlert(finding rules.Finding) (Alert, []string, string, error) {
 		SummaryText:    templateFindingSummary(finding),
 		Evidence:       evidence,
 	}, finding.EvidenceEventIDs, logicalKey, nil
+}
+
+func narrationFinding(finding rules.Finding) ai.Finding {
+	return ai.Finding{
+		RuleKey:  finding.RuleKey,
+		Severity: finding.Severity,
+		Counts:   finding.Counts,
+		Baseline: finding.Baseline,
+	}
 }
 
 // CreateDeduped creates or reuses one alert by its deterministic logical key.

@@ -10,6 +10,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"novotron/backend/internal/ai"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/rules"
 )
@@ -247,6 +248,44 @@ func TestGeneratorDedupesRuleFindings(t *testing.T) {
 	assertOneAlertWithEvidence(t, ctx, adminConn, fixture.OrgID, rules.RuleDiscountException, first[0].LogicalKey, fixture.EventIDA)
 }
 
+func TestGeneratorAttachesValidAINarrationToFindingAlert(t *testing.T) {
+	finding := rules.Finding{
+		RuleKey:  rules.RuleDiscountException,
+		OrgID:    randomAlertTestUUID(t),
+		OutletID: randomAlertTestUUID(t),
+		Severity: "high",
+		Counts: map[string]float64{
+			"discount_minor": 30000,
+			"gross_minor":    100000,
+		},
+		Baseline: map[string]float64{
+			"peer_median_rate": 0.05,
+		},
+	}
+	expected := "The finding includes discount_minor 30000.00, gross_minor 100000.00, and peer_median_rate 0.05."
+
+	generator := NewGeneratorWithNarrator(nil, nil, fixedAlertNarrator{text: expected})
+	alert, _, _, err := generator.alertForFinding(context.Background(), finding)
+	if err != nil {
+		t.Fatalf("alert for finding: %v", err)
+	}
+	if alert.SummaryText != expected {
+		t.Fatalf("summary_text = %q, want AI text %q", alert.SummaryText, expected)
+	}
+
+	evidence, ok := alert.Evidence.(map[string]any)
+	if !ok {
+		t.Fatalf("evidence type = %T, want map[string]any", alert.Evidence)
+	}
+	narration, ok := evidence["narration"].(map[string]any)
+	if !ok {
+		t.Fatalf("narration evidence = %#v, want map[string]any", evidence["narration"])
+	}
+	if narration["fallback"] != false {
+		t.Fatalf("fallback = %#v, want false", narration["fallback"])
+	}
+}
+
 func alertGeneratorSchemaReady(t *testing.T, ctx context.Context, conn *sql.DB) bool {
 	t.Helper()
 
@@ -306,4 +345,16 @@ func mustAlertGeneratorJSON(t *testing.T, value any) json.RawMessage {
 	}
 
 	return body
+}
+
+type fixedAlertNarrator struct {
+	text string
+}
+
+func (n fixedAlertNarrator) Narrate(context.Context, ai.Finding) (ai.Narration, error) {
+	return ai.Narration{
+		Text:     n.text,
+		Provider: "fixed",
+		Model:    "fixed-test",
+	}, nil
 }
