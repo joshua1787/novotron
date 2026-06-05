@@ -24,6 +24,8 @@ const (
 
 	// ProjectEventJobKind is the worker job kind used to rebuild a bill from a sync event.
 	ProjectEventJobKind = "billing.project_event"
+	// PostPaymentEditTopic is the outbox signal emitted when a paid bill is changed.
+	PostPaymentEditTopic = "post_payment_edit"
 )
 
 // Projector rebuilds the mutable bill read model from immutable event rows.
@@ -128,13 +130,16 @@ type billProjection struct {
 	NetMinor         int64
 	ValueBeforeMinor int64
 	ValueAfterMinor  int64
+	EditedAfterPay   bool
 	PlaceOfSupply    string
 	GSTINBuyer       sql.NullString
 	CreatedAt        time.Time
 	PaidAt           sql.NullTime
 	CancelledAt      sql.NullTime
+	EditedAt         sql.NullTime
 	Lines            map[string]billLineProjection
 	Payments         map[string]paymentProjection
+	EditSignals      []postPaymentEditSignal
 }
 
 type billLineProjection struct {
@@ -161,6 +166,19 @@ type paymentProjection struct {
 	Ref         sql.NullString
 	Settled     bool
 	CreatedAt   time.Time
+}
+
+type postPaymentEditSignal struct {
+	EventID          string
+	OrgID            string
+	OutletID         string
+	StaffID          string
+	BillID           string
+	EventType        string
+	ServerSeq        int64
+	ValueBeforeMinor int64
+	ValueAfterMinor  int64
+	EditedAt         time.Time
 }
 
 func loadBillEvents(ctx context.Context, tx pgx.Tx, billID string) ([]eventRow, error) {
@@ -224,10 +242,15 @@ func foldBillEvents(events []eventRow) (billProjection, error) {
 		Payments: map[string]paymentProjection{},
 	}
 	for _, event := range events {
+		wasPaidMutation := state.Status == "PAID" && isPostPaymentEditEvent(event.Type)
+		valueBefore := state.NetMinor
 		if err := applyBillEvent(&state, event); err != nil {
 			return billProjection{}, fmt.Errorf("apply event %s seq %d: %w", event.EventID, event.ServerSeq, err)
 		}
 		recalculateBillTotals(&state)
+		if wasPaidMutation {
+			recordPostPaymentEdit(&state, event, valueBefore)
+		}
 	}
 	if state.BillID == "" {
 		return billProjection{}, fmt.Errorf("BILL_OPENED event is required")
@@ -431,6 +454,36 @@ func recalculateBillTotals(state *billProjection) {
 	}
 }
 
+func isPostPaymentEditEvent(eventType string) bool {
+	switch eventType {
+	case EventLineAdded, EventLineVoided, EventDiscountApplied, EventBillCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+func recordPostPaymentEdit(state *billProjection, event eventRow, valueBefore int64) {
+	if !state.EditedAfterPay {
+		state.ValueBeforeMinor = valueBefore
+	}
+	state.EditedAfterPay = true
+	state.ValueAfterMinor = state.NetMinor
+	state.EditedAt = sql.NullTime{Time: event.ClientTS, Valid: true}
+	state.EditSignals = append(state.EditSignals, postPaymentEditSignal{
+		EventID:          event.EventID,
+		OrgID:            state.OrgID,
+		OutletID:         state.OutletID,
+		StaffID:          state.StaffID,
+		BillID:           state.BillID,
+		EventType:        event.Type,
+		ServerSeq:        event.ServerSeq,
+		ValueBeforeMinor: valueBefore,
+		ValueAfterMinor:  state.NetMinor,
+		EditedAt:         event.ClientTS,
+	})
+}
+
 func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM payments WHERE bill_id = $1`, state.BillID); err != nil {
 		return fmt.Errorf("clear projected payments: %w", err)
@@ -452,13 +505,15 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			net_minor,
 			value_before_minor,
 			value_after_minor,
+			edited_after_payment,
 			place_of_supply,
 			gstin_buyer,
 			created_at,
 			paid_at,
-			cancelled_at
+			cancelled_at,
+			edited_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (id) DO UPDATE SET
 			bill_number = EXCLUDED.bill_number,
 			staff_id = EXCLUDED.staff_id,
@@ -469,11 +524,13 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			net_minor = EXCLUDED.net_minor,
 			value_before_minor = EXCLUDED.value_before_minor,
 			value_after_minor = EXCLUDED.value_after_minor,
+			edited_after_payment = EXCLUDED.edited_after_payment,
 			place_of_supply = EXCLUDED.place_of_supply,
 			gstin_buyer = EXCLUDED.gstin_buyer,
 			paid_at = EXCLUDED.paid_at,
-			cancelled_at = EXCLUDED.cancelled_at
-	`, state.BillID, state.OrgID, state.OutletID, state.BillNumber, state.StaffID, state.Status, state.PaymentMode, state.GrossMinor, state.DiscountMinor, state.NetMinor, state.ValueBeforeMinor, state.ValueAfterMinor, state.PlaceOfSupply, state.GSTINBuyer, state.CreatedAt, state.PaidAt, state.CancelledAt); err != nil {
+			cancelled_at = EXCLUDED.cancelled_at,
+			edited_at = EXCLUDED.edited_at
+	`, state.BillID, state.OrgID, state.OutletID, state.BillNumber, state.StaffID, state.Status, state.PaymentMode, state.GrossMinor, state.DiscountMinor, state.NetMinor, state.ValueBeforeMinor, state.ValueAfterMinor, state.EditedAfterPay, state.PlaceOfSupply, state.GSTINBuyer, state.CreatedAt, state.PaidAt, state.CancelledAt, state.EditedAt); err != nil {
 		return fmt.Errorf("upsert projected bill: %w", err)
 	}
 
@@ -509,6 +566,46 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		`, payment.PaymentID, state.BillID, state.OrgID, payment.Mode, payment.AmountMinor, payment.Ref, payment.Settled, payment.CreatedAt); err != nil {
 			return fmt.Errorf("insert projected payment: %w", err)
+		}
+	}
+
+	if err := emitPostPaymentEditSignals(ctx, tx, state.EditSignals); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func emitPostPaymentEditSignals(ctx context.Context, tx pgx.Tx, signals []postPaymentEditSignal) error {
+	for _, signal := range signals {
+		payload, err := json.Marshal(map[string]any{
+			"signal":             PostPaymentEditTopic,
+			"event_id":           signal.EventID,
+			"org_id":             signal.OrgID,
+			"outlet_id":          signal.OutletID,
+			"staff_id":           signal.StaffID,
+			"bill_id":            signal.BillID,
+			"event_type":         signal.EventType,
+			"server_seq":         signal.ServerSeq,
+			"value_before_minor": signal.ValueBeforeMinor,
+			"value_after_minor":  signal.ValueAfterMinor,
+			"edited_at":          signal.EditedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal post-payment edit signal: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outbox (org_id, topic, payload)
+			SELECT $1, $2, $3::jsonb
+			WHERE NOT EXISTS (
+				SELECT 1
+				FROM outbox
+				WHERE org_id = $1
+					AND topic = $2
+					AND payload->>'event_id' = $4
+			)
+		`, signal.OrgID, PostPaymentEditTopic, string(payload), signal.EventID); err != nil {
+			return fmt.Errorf("emit post-payment edit signal: %w", err)
 		}
 	}
 

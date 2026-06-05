@@ -71,6 +71,65 @@ func TestProjectorProjectsBillAndReplaysDeterministically(t *testing.T) {
 	assertProjectedBill(t, ctx, adminConn, fixture)
 }
 
+func TestProjectorFlagsPostPaymentEditAndEmitsSignal(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatalf("open admin database: %v", err)
+	}
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if err := adminConn.PingContext(ctx); err != nil {
+		t.Skipf("admin database unavailable: %v", err)
+	}
+	if !billingProjectionSchemaReady(t, ctx, adminConn) {
+		t.Skip("billing projection schema is not migrated")
+	}
+
+	fixture := seedBillingProjectionFixture(t, ctx, adminConn)
+	eventIDs := seedBillingProjectionEvents(t, ctx, adminConn, fixture)
+	postPaymentEventID := seedPostPaymentLineAddedEvent(t, ctx, adminConn, fixture, len(eventIDs)+1)
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	projector := NewProjector(appDB)
+	outboxPayload := mustMarshalJSON(t, map[string]any{
+		"event_id": postPaymentEventID,
+		"org_id":   fixture.OrgID,
+	})
+	if err := projector.ProjectOutboxEvent(ctx, outboxPayload); err != nil {
+		t.Fatalf("ProjectOutboxEvent: %v", err)
+	}
+
+	assertPostPaymentEditedBill(t, ctx, adminConn, fixture)
+	assertPostPaymentEditSignal(t, ctx, adminConn, fixture, postPaymentEventID, 1)
+	assertPaymentEventStillPresent(t, ctx, adminConn, eventIDs[len(eventIDs)-1], fixture)
+
+	if err := projector.ProjectBill(ctx, fixture.OrgID, fixture.BillID); err != nil {
+		t.Fatalf("ProjectBill replay: %v", err)
+	}
+	assertPostPaymentEditedBill(t, ctx, adminConn, fixture)
+	assertPostPaymentEditSignal(t, ctx, adminConn, fixture, postPaymentEventID, 1)
+}
+
 type billingProjectionFixture struct {
 	OrgID      string
 	OutletID   string
@@ -239,6 +298,58 @@ func seedBillingProjectionEvents(t *testing.T, ctx context.Context, conn *sql.DB
 	return eventIDs
 }
 
+func seedPostPaymentLineAddedEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, localSeq int) string {
+	t.Helper()
+
+	eventID := randomBillingTestUUID(t)
+	lineID := randomBillingTestUUID(t)
+	execBillingProjectionSQL(t, ctx, conn, `
+		INSERT INTO events (
+			event_id,
+			org_id,
+			outlet_id,
+			device_id,
+			staff_id,
+			local_seq,
+			client_ts,
+			type,
+			schema_version,
+			payload,
+			bill_id
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9::jsonb, $10)
+	`,
+		eventID,
+		fixture.OrgID,
+		fixture.OutletID,
+		fixture.DeviceID,
+		fixture.StaffID,
+		localSeq,
+		time.Date(2026, time.June, 6, 11, localSeq, 0, 0, time.UTC),
+		EventLineAdded,
+		string(mustMarshalJSON(t, map[string]any{
+			"bill_id":          fixture.BillID,
+			"line_id":          lineID,
+			"menu_item_id":     fixture.MenuItemID,
+			"name":             "Paid Bill Add-On",
+			"qty":              1,
+			"rate_minor":       250,
+			"hsn_sac_code":     "996331",
+			"taxable_minor":    250,
+			"cgst_rate":        0,
+			"cgst_minor":       0,
+			"sgst_rate":        0,
+			"sgst_minor":       0,
+			"igst_rate":        0,
+			"igst_minor":       0,
+			"line_total_minor": 250,
+		})),
+		fixture.BillID,
+	)
+
+	return eventID
+}
+
 func assertProjectedBill(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture) {
 	t.Helper()
 
@@ -270,6 +381,97 @@ func assertProjectedBill(t *testing.T, ctx context.Context, conn *sql.DB, fixtur
 	}
 	if count := countBillingProjectionRows(t, ctx, conn, `SELECT count(*) FROM payments WHERE bill_id = $1`, fixture.BillID); count != 1 {
 		t.Fatalf("projected payments = %d, want 1", count)
+	}
+}
+
+func assertPostPaymentEditedBill(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture) {
+	t.Helper()
+
+	var status string
+	var grossMinor, discountMinor, netMinor, valueBeforeMinor, valueAfterMinor int64
+	var editedAfterPayment bool
+	var editedAt sql.NullTime
+	if err := conn.QueryRowContext(ctx, `
+		SELECT
+			status,
+			gross_minor,
+			discount_minor,
+			net_minor,
+			value_before_minor,
+			value_after_minor,
+			edited_after_payment,
+			edited_at
+		FROM bills
+		WHERE id = $1
+	`, fixture.BillID).Scan(&status, &grossMinor, &discountMinor, &netMinor, &valueBeforeMinor, &valueAfterMinor, &editedAfterPayment, &editedAt); err != nil {
+		t.Fatalf("load post-payment edited bill: %v", err)
+	}
+	if status != "PAID" {
+		t.Fatalf("bill status = %q, want PAID", status)
+	}
+	if grossMinor != 1800 || discountMinor != 0 || netMinor != 1800 {
+		t.Fatalf("totals = gross %d discount %d net %d, want 1800/0/1800", grossMinor, discountMinor, netMinor)
+	}
+	if !editedAfterPayment {
+		t.Fatal("edited_after_payment = false, want true")
+	}
+	if valueBeforeMinor != 1550 || valueAfterMinor != 1800 {
+		t.Fatalf("edit values = before %d after %d, want 1550/1800", valueBeforeMinor, valueAfterMinor)
+	}
+	if !editedAt.Valid {
+		t.Fatal("edited_at is NULL, want timestamp")
+	}
+	if count := countBillingProjectionRows(t, ctx, conn, `SELECT count(*) FROM bill_lines WHERE bill_id = $1`, fixture.BillID); count != 3 {
+		t.Fatalf("projected bill lines = %d, want 3", count)
+	}
+	if count := countBillingProjectionRows(t, ctx, conn, `SELECT count(*) FROM payments WHERE bill_id = $1`, fixture.BillID); count != 1 {
+		t.Fatalf("projected payments = %d, want 1", count)
+	}
+}
+
+func assertPostPaymentEditSignal(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, eventID string, wantCount int) {
+	t.Helper()
+
+	if count := countBillingProjectionRows(t, ctx, conn, `
+		SELECT count(*)
+		FROM outbox
+		WHERE org_id = $1
+			AND topic = $2
+			AND payload->>'event_id' = $3
+			AND payload->>'bill_id' = $4
+			AND payload->>'signal' = $2
+			AND payload->>'value_before_minor' = '1550'
+			AND payload->>'value_after_minor' = '1800'
+	`, fixture.OrgID, PostPaymentEditTopic, eventID, fixture.BillID); count != wantCount {
+		t.Fatalf("post-payment edit signals = %d, want %d", count, wantCount)
+	}
+}
+
+func assertPaymentEventStillPresent(t *testing.T, ctx context.Context, conn *sql.DB, paymentEventID string, fixture billingProjectionFixture) {
+	t.Helper()
+
+	var eventType, billID string
+	var payloadBytes []byte
+	if err := conn.QueryRowContext(ctx, `
+		SELECT type, bill_id::text, payload
+		FROM events
+		WHERE event_id = $1
+	`, paymentEventID).Scan(&eventType, &billID, &payloadBytes); err != nil {
+		t.Fatalf("load original payment event: %v", err)
+	}
+	if eventType != EventPaymentTaken {
+		t.Fatalf("payment event type = %q, want %q", eventType, EventPaymentTaken)
+	}
+	if billID != fixture.BillID {
+		t.Fatalf("payment event bill_id = %q, want %q", billID, fixture.BillID)
+	}
+
+	var payload paymentTakenPayload
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatalf("decode original payment payload: %v", err)
+	}
+	if payload.BillID != fixture.BillID || payload.PaymentID != fixture.PaymentID || payload.Mode != "CASH" || payload.AmountMinor != 1550 || !payload.Settled {
+		t.Fatalf("payment payload changed: %+v", payload)
 	}
 }
 
