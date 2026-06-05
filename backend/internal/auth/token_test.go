@@ -1,0 +1,127 @@
+package auth
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+const testJWTSecret = "test-secret-with-enough-entropy-for-local-use"
+
+func TestAccessTokenRoundTripCarriesTenantPrincipal(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+	principal := Principal{
+		UserID: "user_123",
+		OrgID:  "org_456",
+		Role:   "OWNER",
+	}
+
+	token, err := service.IssueAccessToken(principal)
+	if err != nil {
+		t.Fatalf("IssueAccessToken: %v", err)
+	}
+
+	claims, err := service.ParseAccessToken(token)
+	if err != nil {
+		t.Fatalf("ParseAccessToken: %v", err)
+	}
+
+	if claims.UserID != principal.UserID {
+		t.Fatalf("UserID = %q, want %q", claims.UserID, principal.UserID)
+	}
+	if claims.OrgID != principal.OrgID {
+		t.Fatalf("OrgID = %q, want %q", claims.OrgID, principal.OrgID)
+	}
+	if claims.Role != principal.Role {
+		t.Fatalf("Role = %q, want %q", claims.Role, principal.Role)
+	}
+	if claims.Kind != TokenKindAccess {
+		t.Fatalf("Kind = %q, want %q", claims.Kind, TokenKindAccess)
+	}
+}
+
+func TestRefreshTokenRoundTripCarriesRefreshKind(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+
+	token, err := service.IssueRefreshToken(Principal{
+		UserID: "user_123",
+		OrgID:  "org_456",
+		Role:   "OWNER",
+	})
+	if err != nil {
+		t.Fatalf("IssueRefreshToken: %v", err)
+	}
+
+	claims, err := service.ParseRefreshToken(token)
+	if err != nil {
+		t.Fatalf("ParseRefreshToken: %v", err)
+	}
+	if claims.Kind != TokenKindRefresh {
+		t.Fatalf("Kind = %q, want %q", claims.Kind, TokenKindRefresh)
+	}
+	if _, err := service.ParseAccessToken(token); err == nil {
+		t.Fatal("ParseAccessToken with refresh token: expected error")
+	}
+}
+
+func TestTamperedJWTRejected(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+
+	token, err := service.IssueAccessToken(Principal{
+		UserID: "user_123",
+		OrgID:  "org_456",
+		Role:   "OWNER",
+	})
+	if err != nil {
+		t.Fatalf("IssueAccessToken: %v", err)
+	}
+
+	tampered := token[:len(token)-1]
+	if strings.HasSuffix(token, "a") {
+		tampered += "b"
+	} else {
+		tampered += "a"
+	}
+
+	if _, err := service.ParseAccessToken(tampered); err == nil {
+		t.Fatal("ParseAccessToken tampered token: expected error")
+	}
+}
+
+func TestExpiredJWTRejected(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+
+	token, err := service.IssueAccessToken(Principal{
+		UserID: "user_123",
+		OrgID:  "org_456",
+		Role:   "OWNER",
+	})
+	if err != nil {
+		t.Fatalf("IssueAccessToken: %v", err)
+	}
+
+	service.now = func() time.Time {
+		return now.Add(AccessTokenTTL + time.Second)
+	}
+	if _, err := service.ParseAccessToken(token); err == nil {
+		t.Fatal("ParseAccessToken expired token: expected error")
+	}
+}
+
+func newTestTokenService(t *testing.T, now time.Time) *TokenService {
+	t.Helper()
+
+	service, err := NewTokenService(testJWTSecret)
+	if err != nil {
+		t.Fatalf("NewTokenService: %v", err)
+	}
+	service.now = func() time.Time {
+		return now
+	}
+
+	return service
+}

@@ -1,0 +1,200 @@
+package auth
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	tokenIssuer       = "novotron-api"
+	minJWTSecretBytes = 32
+
+	// AccessTokenTTL is the lifetime for API bearer tokens.
+	AccessTokenTTL = 15 * time.Minute
+	// RefreshTokenTTL is the lifetime for refresh tokens.
+	RefreshTokenTTL = 30 * 24 * time.Hour
+)
+
+// TokenKind identifies how a signed token may be used.
+type TokenKind string
+
+const (
+	TokenKindAccess  TokenKind = "access"
+	TokenKindRefresh TokenKind = "refresh"
+)
+
+// Principal is the tenant-scoped user identity carried in auth tokens.
+type Principal struct {
+	UserID string
+	OrgID  string
+	Role   string
+}
+
+// Claims contains Novotron auth claims plus registered JWT claims.
+type Claims struct {
+	UserID string    `json:"user_id"`
+	OrgID  string    `json:"org_id"`
+	Role   string    `json:"role"`
+	Kind   TokenKind `json:"kind"`
+	jwt.RegisteredClaims
+}
+
+// TokenService issues and validates Novotron access and refresh tokens.
+type TokenService struct {
+	secret []byte
+	now    func() time.Time
+}
+
+// NewTokenService creates a token service backed by an HMAC secret.
+func NewTokenService(secret string) (*TokenService, error) {
+	secret = strings.TrimSpace(secret)
+	if len(secret) < minJWTSecretBytes {
+		return nil, fmt.Errorf("JWT secret must be at least %d bytes", minJWTSecretBytes)
+	}
+
+	return &TokenService{
+		secret: []byte(secret),
+		now:    time.Now,
+	}, nil
+}
+
+// IssueAccessToken signs a short-lived token for protected API routes.
+func (s *TokenService) IssueAccessToken(principal Principal) (string, error) {
+	return s.issue(principal, TokenKindAccess, AccessTokenTTL)
+}
+
+// IssueRefreshToken signs a long-lived token used only for refreshing access.
+func (s *TokenService) IssueRefreshToken(principal Principal) (string, error) {
+	return s.issue(principal, TokenKindRefresh, RefreshTokenTTL)
+}
+
+// ParseAccessToken validates a signed access token and returns its claims.
+func (s *TokenService) ParseAccessToken(tokenString string) (*Claims, error) {
+	return s.parse(tokenString, TokenKindAccess)
+}
+
+// ParseRefreshToken validates a signed refresh token and returns its claims.
+func (s *TokenService) ParseRefreshToken(tokenString string) (*Claims, error) {
+	return s.parse(tokenString, TokenKindRefresh)
+}
+
+func (s *TokenService) issue(principal Principal, kind TokenKind, ttl time.Duration) (string, error) {
+	if s == nil {
+		return "", fmt.Errorf("token service is nil")
+	}
+	if err := principal.validate(); err != nil {
+		return "", err
+	}
+	if kind == "" {
+		return "", fmt.Errorf("token kind is required")
+	}
+	if ttl <= 0 {
+		return "", fmt.Errorf("token TTL must be positive")
+	}
+
+	now := s.currentTime()
+	claims := Claims{
+		UserID: principal.UserID,
+		OrgID:  principal.OrgID,
+		Role:   principal.Role,
+		Kind:   kind,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    tokenIssuer,
+			Subject:   principal.UserID,
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+			NotBefore: jwt.NewNumericDate(now),
+			IssuedAt:  jwt.NewNumericDate(now),
+		},
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := token.SignedString(s.secret)
+	if err != nil {
+		return "", fmt.Errorf("sign token: %w", err)
+	}
+
+	return signed, nil
+}
+
+func (s *TokenService) parse(tokenString string, expectedKind TokenKind) (*Claims, error) {
+	if s == nil {
+		return nil, fmt.Errorf("token service is nil")
+	}
+	tokenString = strings.TrimSpace(tokenString)
+	if tokenString == "" {
+		return nil, fmt.Errorf("token is required")
+	}
+	if expectedKind == "" {
+		return nil, fmt.Errorf("expected token kind is required")
+	}
+
+	claims := &Claims{}
+	token, err := jwt.ParseWithClaims(
+		tokenString,
+		claims,
+		func(token *jwt.Token) (any, error) {
+			if token.Method != jwt.SigningMethodHS256 {
+				return nil, fmt.Errorf("unexpected signing method %q", token.Header["alg"])
+			}
+
+			return s.secret, nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(tokenIssuer),
+		jwt.WithExpirationRequired(),
+		jwt.WithNotBeforeRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithTimeFunc(s.currentTime),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("validate token: %w", err)
+	}
+	if token == nil || !token.Valid {
+		return nil, fmt.Errorf("token is invalid")
+	}
+	if claims.Kind != expectedKind {
+		return nil, fmt.Errorf("token kind %q is not allowed", claims.Kind)
+	}
+	if err := claims.validate(); err != nil {
+		return nil, err
+	}
+
+	return claims, nil
+}
+
+func (s *TokenService) currentTime() time.Time {
+	if s.now == nil {
+		return time.Now()
+	}
+
+	return s.now()
+}
+
+func (p Principal) validate() error {
+	if strings.TrimSpace(p.UserID) == "" {
+		return fmt.Errorf("user ID is required")
+	}
+	if strings.TrimSpace(p.OrgID) == "" {
+		return fmt.Errorf("org ID is required")
+	}
+	if strings.TrimSpace(p.Role) == "" {
+		return fmt.Errorf("role is required")
+	}
+
+	return nil
+}
+
+func (c Claims) validate() error {
+	if c.Subject != c.UserID {
+		return fmt.Errorf("token subject does not match user ID")
+	}
+
+	return Principal{
+		UserID: c.UserID,
+		OrgID:  c.OrgID,
+		Role:   c.Role,
+	}.validate()
+}
