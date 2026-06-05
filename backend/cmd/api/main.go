@@ -20,6 +20,7 @@ import (
 
 	"novotron/backend/internal/auth"
 	"novotron/backend/internal/billing"
+	"novotron/backend/internal/catalog"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
@@ -171,6 +172,23 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		billQueryService := billing.NewQueryService(database)
 		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills", billQueryService.HandleListBills)
 		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills/{id}", billQueryService.HandleGetBill)
+
+		catalogService := catalog.NewService(database)
+		router.Group(func(r chi.Router) {
+			r.Use(auth.AuthMiddleware(tokenService))
+			r.Use(auth.RequireOwner)
+			r.Get("/v1/ingredients", catalogService.HandleListIngredients)
+			r.Post("/v1/ingredients", catalogService.HandleCreateIngredient)
+			r.Get("/v1/ingredients/{id}", catalogService.HandleGetIngredient)
+			r.Patch("/v1/ingredients/{id}", catalogService.HandleUpdateIngredient)
+			r.Delete("/v1/ingredients/{id}", catalogService.HandleDeleteIngredient)
+			r.Get("/v1/menu-items", catalogService.HandleListMenuItems)
+			r.Post("/v1/menu-items", catalogService.HandleCreateMenuItem)
+			r.Post("/v1/menu-items/seed-demo", catalogService.HandleSeedDemoMenu)
+			r.Get("/v1/menu-items/{id}", catalogService.HandleGetMenuItem)
+			r.Patch("/v1/menu-items/{id}", catalogService.HandleUpdateMenuItem)
+			r.Delete("/v1/menu-items/{id}", catalogService.HandleDeleteMenuItem)
+		})
 	}
 
 	return router

@@ -31,6 +31,19 @@ type AlertEvidenceEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AuditEvent struct {
+	ID          pgtype.UUID
+	OrgID       pgtype.UUID
+	ActorUserID pgtype.UUID
+	Action      string
+	TargetType  string
+	TargetID    pgtype.UUID
+	Before      []byte
+	After       []byte
+	RequestID   string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type AuthLoginBucket struct {
 	IdentifierHash string
 	Tokens         int32
