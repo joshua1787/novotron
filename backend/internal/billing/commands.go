@@ -57,10 +57,11 @@ type CommandMeta struct {
 // OpenCommand opens a new bill.
 type OpenCommand struct {
 	CommandMeta
-	BillID        string
-	BillNumber    string
-	PlaceOfSupply string
-	GSTINBuyer    string
+	BillID         string
+	BillNumber     string
+	ShiftSessionID string
+	PlaceOfSupply  string
+	GSTINBuyer     string
 }
 
 // AddLineCommand adds one menu item line to a bill and computes GST for it.
@@ -158,6 +159,12 @@ func (s *CommandService) Open(ctx context.Context, actor CommandActor, command O
 		} else if exists {
 			return fmt.Errorf("bill already exists")
 		}
+		shiftSessionID := strings.TrimSpace(command.ShiftSessionID)
+		if shiftSessionID != "" {
+			if err := requireOpenShiftSession(txCtx, tx, prepared, shiftSessionID); err != nil {
+				return err
+			}
+		}
 
 		placeOfSupply := strings.TrimSpace(command.PlaceOfSupply)
 		if placeOfSupply == "" {
@@ -168,11 +175,12 @@ func (s *CommandService) Open(ctx context.Context, actor CommandActor, command O
 			placeOfSupply = outletPlace
 		}
 		payload := billOpenedPayload{
-			BillID:        billID,
-			BillNumber:    billNumber,
-			StaffID:       prepared.StaffID,
-			PlaceOfSupply: placeOfSupply,
-			GSTINBuyer:    strings.TrimSpace(command.GSTINBuyer),
+			BillID:         billID,
+			BillNumber:     billNumber,
+			StaffID:        prepared.StaffID,
+			ShiftSessionID: shiftSessionID,
+			PlaceOfSupply:  placeOfSupply,
+			GSTINBuyer:     strings.TrimSpace(command.GSTINBuyer),
 		}
 		emitted, err = appendBillingEvent(txCtx, tx, prepared, command.CommandMeta, EventBillOpened, billID, payload)
 
@@ -559,6 +567,34 @@ func requireOriginalPaymentEvent(ctx context.Context, tx pgx.Tx, billID string, 
 	}
 	if strings.ToUpper(strings.TrimSpace(eventType)) != EventPaymentTaken {
 		return fmt.Errorf("original event must be PAYMENT_TAKEN")
+	}
+
+	return nil
+}
+
+func requireOpenShiftSession(ctx context.Context, tx pgx.Tx, actor preparedActor, shiftSessionID string) error {
+	shiftSessionID = strings.TrimSpace(shiftSessionID)
+	if shiftSessionID == "" {
+		return fmt.Errorf("shift session id is required")
+	}
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM shift_sessions
+			WHERE org_id = $1
+				AND outlet_id = $2
+				AND staff_id = $3
+				AND id = $4
+				AND status = 'OPEN'
+				AND closed_at IS NULL
+		)
+	`, actor.OrgID, actor.OutletID, actor.StaffID, shiftSessionID).Scan(&exists); err != nil {
+		return fmt.Errorf("check open shift session: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("open shift session is required")
 	}
 
 	return nil

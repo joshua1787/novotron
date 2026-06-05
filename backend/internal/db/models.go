@@ -250,6 +250,21 @@ type Recipe struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type ShiftSession struct {
+	ID                pgtype.UUID
+	OrgID             pgtype.UUID
+	OutletID          pgtype.UUID
+	StaffID           pgtype.UUID
+	OpenedAt          pgtype.Timestamptz
+	ClosedAt          pgtype.Timestamptz
+	Status            string
+	CountedCashMinor  pgtype.Int8
+	ExpectedCashMinor pgtype.Int8
+	CashVarianceMinor pgtype.Int8
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type Staff struct {
 	ID              pgtype.UUID
 	OrgID           pgtype.UUID

@@ -63,6 +63,7 @@ type BillSummary struct {
 	OutletID           string     `json:"outlet_id"`
 	BillNumber         string     `json:"bill_number"`
 	StaffID            string     `json:"staff_id"`
+	ShiftSessionID     *string    `json:"shift_session_id,omitempty"`
 	Status             string     `json:"status"`
 	PaymentMode        *string    `json:"payment_mode,omitempty"`
 	GrossMinor         int64      `json:"gross_minor"`
@@ -343,6 +344,7 @@ func queryBillSummaries(ctx context.Context, tx pgx.Tx, request ListBillsRequest
 			outlet_id::text,
 			bill_number,
 			staff_id::text,
+			shift_session_id::text,
 			status,
 			payment_mode,
 			gross_minor,
@@ -394,6 +396,7 @@ func queryBillSummary(ctx context.Context, tx pgx.Tx, billID string) (BillSummar
 			outlet_id::text,
 			bill_number,
 			staff_id::text,
+			shift_session_id::text,
 			status,
 			payment_mode,
 			gross_minor,
@@ -583,6 +586,7 @@ type billSummaryScanner interface {
 
 func scanBillSummary(scanner billSummaryScanner) (BillSummary, error) {
 	var bill BillSummary
+	var shiftSessionID pgtype.Text
 	var paymentMode pgtype.Text
 	var gstinBuyer pgtype.Text
 	var irn pgtype.Text
@@ -596,6 +600,7 @@ func scanBillSummary(scanner billSummaryScanner) (BillSummary, error) {
 		&bill.OutletID,
 		&bill.BillNumber,
 		&bill.StaffID,
+		&shiftSessionID,
 		&bill.Status,
 		&paymentMode,
 		&bill.GrossMinor,
@@ -618,6 +623,7 @@ func scanBillSummary(scanner billSummaryScanner) (BillSummary, error) {
 	}
 
 	bill.PaymentMode = textPtr(paymentMode)
+	bill.ShiftSessionID = textPtr(shiftSessionID)
 	bill.GSTINBuyer = textPtr(gstinBuyer)
 	bill.IRN = textPtr(irn)
 	bill.IRNQR = textPtr(irnQR)

@@ -123,6 +123,7 @@ type billProjection struct {
 	OrgID            string
 	OutletID         string
 	StaffID          string
+	ShiftSessionID   sql.NullString
 	BillNumber       string
 	Status           string
 	PaymentMode      sql.NullString
@@ -284,6 +285,7 @@ func applyBillEvent(state *billProjection, event eventRow) error {
 		state.OrgID = event.OrgID
 		state.OutletID = event.OutletID
 		state.StaffID = firstNonEmpty(payload.StaffID, nullableString(event.StaffID))
+		state.ShiftSessionID = nullableFromString(payload.ShiftSessionID)
 		state.BillNumber = strings.TrimSpace(payload.BillNumber)
 		state.PlaceOfSupply = strings.TrimSpace(payload.PlaceOfSupply)
 		state.GSTINBuyer = nullableFromString(payload.GSTINBuyer)
@@ -374,11 +376,12 @@ func applyBillEvent(state *billProjection, event eventRow) error {
 }
 
 type billOpenedPayload struct {
-	BillID        string `json:"bill_id"`
-	BillNumber    string `json:"bill_number"`
-	StaffID       string `json:"staff_id,omitempty"`
-	PlaceOfSupply string `json:"place_of_supply"`
-	GSTINBuyer    string `json:"gstin_buyer,omitempty"`
+	BillID         string `json:"bill_id"`
+	BillNumber     string `json:"bill_number"`
+	StaffID        string `json:"staff_id,omitempty"`
+	ShiftSessionID string `json:"shift_session_id,omitempty"`
+	PlaceOfSupply  string `json:"place_of_supply"`
+	GSTINBuyer     string `json:"gstin_buyer,omitempty"`
 }
 
 type lineAddedPayload struct {
@@ -516,6 +519,7 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			outlet_id,
 			bill_number,
 			staff_id,
+			shift_session_id,
 			status,
 			payment_mode,
 			gross_minor,
@@ -531,10 +535,11 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			cancelled_at,
 			edited_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (id) DO UPDATE SET
 			bill_number = EXCLUDED.bill_number,
 			staff_id = EXCLUDED.staff_id,
+			shift_session_id = EXCLUDED.shift_session_id,
 			status = EXCLUDED.status,
 			payment_mode = EXCLUDED.payment_mode,
 			gross_minor = EXCLUDED.gross_minor,
@@ -548,7 +553,7 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 			paid_at = EXCLUDED.paid_at,
 			cancelled_at = EXCLUDED.cancelled_at,
 			edited_at = EXCLUDED.edited_at
-	`, state.BillID, state.OrgID, state.OutletID, state.BillNumber, state.StaffID, state.Status, state.PaymentMode, state.GrossMinor, state.DiscountMinor, state.NetMinor, state.ValueBeforeMinor, state.ValueAfterMinor, state.EditedAfterPay, state.PlaceOfSupply, state.GSTINBuyer, state.CreatedAt, state.PaidAt, state.CancelledAt, state.EditedAt); err != nil {
+	`, state.BillID, state.OrgID, state.OutletID, state.BillNumber, state.StaffID, state.ShiftSessionID, state.Status, state.PaymentMode, state.GrossMinor, state.DiscountMinor, state.NetMinor, state.ValueBeforeMinor, state.ValueAfterMinor, state.EditedAfterPay, state.PlaceOfSupply, state.GSTINBuyer, state.CreatedAt, state.PaidAt, state.CancelledAt, state.EditedAt); err != nil {
 		return fmt.Errorf("upsert projected bill: %w", err)
 	}
 

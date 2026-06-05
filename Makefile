@@ -86,11 +86,20 @@ sqlc: $(SQLC)
 		echo "sqlc config not present yet; skipping"; \
 	fi
 
-sqlc-verify: sqlc
+sqlc-verify: $(SQLC)
 	@if [ -f "$(SQLC_CONFIG)" ]; then \
-		status="$$(git status --short -- backend/internal/db backend/sqlc)"; \
-		if [ -n "$$status" ]; then \
-			echo "$$status"; \
+		before_diff="$$(mktemp)"; \
+		after_diff="$$(mktemp)"; \
+		before_status="$$(mktemp)"; \
+		after_status="$$(mktemp)"; \
+		trap 'rm -f "$$before_diff" "$$after_diff" "$$before_status" "$$after_status"' EXIT; \
+		git diff -- backend/internal/db backend/sqlc > "$$before_diff"; \
+		git status --porcelain -- backend/internal/db backend/sqlc > "$$before_status"; \
+		"$(SQLC)" generate -f "$(SQLC_CONFIG)"; \
+		git diff -- backend/internal/db backend/sqlc > "$$after_diff"; \
+		git status --porcelain -- backend/internal/db backend/sqlc > "$$after_status"; \
+		if ! cmp -s "$$before_diff" "$$after_diff" || ! cmp -s "$$before_status" "$$after_status"; then \
+			cat "$$after_status"; \
 			echo "sqlc output is stale; run make sqlc"; \
 			exit 1; \
 		fi; \
