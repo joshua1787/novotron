@@ -130,6 +130,62 @@ func TestProjectorFlagsPostPaymentEditAndEmitsSignal(t *testing.T) {
 	assertPostPaymentEditSignal(t, ctx, adminConn, fixture, postPaymentEventID, 1)
 }
 
+func TestProjectorDerivesRecipeConsumedStockEvents(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatalf("open admin database: %v", err)
+	}
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if err := adminConn.PingContext(ctx); err != nil {
+		t.Skipf("admin database unavailable: %v", err)
+	}
+	if !billingProjectionSchemaReady(t, ctx, adminConn) {
+		t.Skip("billing projection schema is not migrated")
+	}
+
+	fixture := seedBillingProjectionFixture(t, ctx, adminConn)
+	ingredientID := seedBillingProjectionRecipe(t, ctx, adminConn, fixture)
+	eventIDs := seedBillingProjectionEvents(t, ctx, adminConn, fixture)
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	projector := NewProjector(appDB)
+	outboxPayload := mustMarshalJSON(t, map[string]any{
+		"event_id": eventIDs[len(eventIDs)-1],
+		"org_id":   fixture.OrgID,
+	})
+	if err := projector.ProjectOutboxEvent(ctx, outboxPayload); err != nil {
+		t.Fatalf("ProjectOutboxEvent: %v", err)
+	}
+
+	assertRecipeConsumedStockEvent(t, ctx, adminConn, fixture, ingredientID, "37.5000", 1)
+
+	if err := projector.ProjectBill(ctx, fixture.OrgID, fixture.BillID); err != nil {
+		t.Fatalf("ProjectBill replay: %v", err)
+	}
+	assertRecipeConsumedStockEvent(t, ctx, adminConn, fixture, ingredientID, "37.5000", 1)
+}
+
 type billingProjectionFixture struct {
 	OrgID      string
 	OutletID   string
@@ -152,6 +208,9 @@ func billingProjectionSchemaReady(t *testing.T, ctx context.Context, conn *sql.D
 			AND to_regclass('public.bill_lines') IS NOT NULL
 			AND to_regclass('public.payments') IS NOT NULL
 			AND to_regclass('public.jobs') IS NOT NULL
+			AND to_regclass('public.recipes') IS NOT NULL
+			AND to_regclass('public.stock_events') IS NOT NULL
+			AND EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'stock_events_unique_ref_idx')
 			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_app')
 	`).Scan(&migrated); err != nil {
 		t.Fatalf("check billing projection schema state: %v", err)
@@ -193,6 +252,35 @@ func seedBillingProjectionFixture(t *testing.T, ctx context.Context, conn *sql.D
 	`, fixture.DeviceID, fixture.OrgID, fixture.OutletID)
 
 	return fixture
+}
+
+func seedBillingProjectionRecipe(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture) string {
+	t.Helper()
+
+	ingredientID := randomBillingTestUUID(t)
+	execBillingProjectionSQL(t, ctx, conn, `
+		INSERT INTO ingredients (id, org_id, name, unit)
+		VALUES ($1, $2, 'Billing Projection Coffee Beans', 'g')
+	`, ingredientID, fixture.OrgID)
+	execBillingProjectionSQL(t, ctx, conn, `
+		INSERT INTO menu_items (
+			id,
+			org_id,
+			outlet_id,
+			name,
+			price_minor,
+			category,
+			hsn_sac_code,
+			active
+		)
+		VALUES ($1, $2, $3, 'Billing Projection Filter Coffee', 500, 'Beverages', '996331', true)
+	`, fixture.MenuItemID, fixture.OrgID, fixture.OutletID)
+	execBillingProjectionSQL(t, ctx, conn, `
+		INSERT INTO recipes (org_id, menu_item_id, ingredient_id, qty_per_unit)
+		VALUES ($1, $2, $3, 12.5)
+	`, fixture.OrgID, fixture.MenuItemID, ingredientID)
+
+	return ingredientID
 }
 
 func seedBillingProjectionEvents(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture) []string {
@@ -472,6 +560,27 @@ func assertPaymentEventStillPresent(t *testing.T, ctx context.Context, conn *sql
 	}
 	if payload.BillID != fixture.BillID || payload.PaymentID != fixture.PaymentID || payload.Mode != "CASH" || payload.AmountMinor != 1550 || !payload.Settled {
 		t.Fatalf("payment payload changed: %+v", payload)
+	}
+}
+
+func assertRecipeConsumedStockEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, ingredientID string, qty string, wantCount int) {
+	t.Helper()
+
+	var count int
+	if err := conn.QueryRowContext(ctx, `
+		SELECT count(*)
+		FROM stock_events
+		WHERE org_id = $1
+			AND outlet_id = $2
+			AND ingredient_id = $3
+			AND type = 'RECIPE_CONSUMED'
+			AND qty::text = $4
+			AND ref = $5
+	`, fixture.OrgID, fixture.OutletID, ingredientID, qty, fmt.Sprintf("bill:%s:ingredient:%s", fixture.BillID, ingredientID)).Scan(&count); err != nil {
+		t.Fatalf("count recipe consumed stock events: %v", err)
+	}
+	if count != wantCount {
+		t.Fatalf("recipe consumed stock events = %d, want %d", count, wantCount)
 	}
 }
 

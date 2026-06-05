@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"novotron/backend/internal/db"
+	"novotron/backend/internal/stock"
 )
 
 const (
@@ -594,6 +595,11 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 
 	if err := emitPostPaymentEditSignals(ctx, tx, state.EditSignals); err != nil {
 		return err
+	}
+	if state.Status == "PAID" {
+		if _, err := stock.DeriveRecipeConsumedForPaidBillInTx(ctx, tx, state.OrgID, state.BillID); err != nil {
+			return fmt.Errorf("derive recipe stock consumption: %w", err)
+		}
 	}
 
 	return nil
