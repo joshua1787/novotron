@@ -15,7 +15,7 @@ import (
 func TestHealthzReturnsOK(t *testing.T) {
 	router := newRouter(discardLogger(), readinessFunc(func(ctx context.Context) error {
 		return nil
-	}), nil, nil, nil)
+	}), nil, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -28,7 +28,7 @@ func TestHealthzReturnsOK(t *testing.T) {
 func TestReadyzReturnsOKWhenDependenciesReady(t *testing.T) {
 	router := newRouter(discardLogger(), readinessFunc(func(ctx context.Context) error {
 		return nil
-	}), nil, nil, nil)
+	}), nil, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -41,7 +41,7 @@ func TestReadyzReturnsOKWhenDependenciesReady(t *testing.T) {
 func TestReadyzReturnsUnavailableWhenDependencyFails(t *testing.T) {
 	router := newRouter(discardLogger(), readinessFunc(func(ctx context.Context) error {
 		return errors.New("database down")
-	}), nil, nil, nil)
+	}), nil, nil, nil, nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))

@@ -22,6 +22,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
+	syncsvc "novotron/backend/internal/sync"
 )
 
 const (
@@ -72,6 +73,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 		return err
 	}
 	authService := auth.NewService(database, tokenService)
+	syncService := syncsvc.NewService(database)
 
 	server := &http.Server{
 		Addr: cfg.HTTP.Addr,
@@ -83,7 +85,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, database, authService, tokenService),
+		}, database, authService, syncService, tokenService),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -114,7 +116,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, tokenService *auth.TokenService) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -156,6 +158,11 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		})
 		router.Route("/v1/staff", func(r chi.Router) {
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
+		})
+	}
+	if syncService != nil {
+		router.Route("/v1/sync", func(r chi.Router) {
+			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/push", syncService.HandlePush)
 		})
 	}
 
