@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"novotron/backend/internal/auth"
+	"novotron/backend/internal/billing"
 	"novotron/backend/internal/db"
 )
 
@@ -225,6 +226,10 @@ func (s *Service) ingestEvent(ctx context.Context, tx pgx.Tx, device auth.Device
 	if staff != nil {
 		staffID = staff.StaffID
 	}
+	var billID any
+	if extractedBillID := billIDFromPayload(envelope.Payload); extractedBillID != "" {
+		billID = extractedBillID
+	}
 
 	var serverSeq int64
 	err := tx.QueryRow(ctx, `
@@ -238,9 +243,10 @@ func (s *Service) ingestEvent(ctx context.Context, tx pgx.Tx, device auth.Device
 			client_ts,
 			type,
 			schema_version,
-			payload
+			payload,
+			bill_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::uuid)
 		RETURNING server_seq
 	`,
 		envelope.EventID,
@@ -253,6 +259,7 @@ func (s *Service) ingestEvent(ctx context.Context, tx pgx.Tx, device auth.Device
 		eventType,
 		envelope.SchemaVersion,
 		string(envelope.Payload),
+		billID,
 	).Scan(&serverSeq)
 	if err != nil {
 		return PushAck{}, fmt.Errorf("insert event: %w", err)
@@ -267,6 +274,14 @@ func (s *Service) ingestEvent(ctx context.Context, tx pgx.Tx, device auth.Device
 		VALUES ($1, $2, $3::jsonb)
 	`, device.OrgID, topicForEventType(eventType), string(outboxPayload)); err != nil {
 		return PushAck{}, fmt.Errorf("insert event outbox row: %w", err)
+	}
+	if billID != nil {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO jobs (org_id, kind, payload)
+			VALUES ($1, $2, $3::jsonb)
+		`, device.OrgID, billing.ProjectEventJobKind, string(outboxPayload)); err != nil {
+			return PushAck{}, fmt.Errorf("enqueue bill projection job: %w", err)
+		}
 	}
 
 	return PushAck{
@@ -306,6 +321,17 @@ func lastAckedLocalSeq(ctx context.Context, tx pgx.Tx, deviceID string) (int64, 
 	}
 
 	return lastAcked, nil
+}
+
+func billIDFromPayload(payload json.RawMessage) string {
+	var fields struct {
+		BillID string `json:"bill_id"`
+	}
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(fields.BillID)
 }
 
 func pullOutletEvents(ctx context.Context, tx pgx.Tx, outletID string, since int64) ([]PullEvent, error) {
@@ -381,6 +407,9 @@ func eventOutboxPayload(device auth.DevicePrincipal, staff *auth.StaffPrincipal,
 	}
 	if staff != nil {
 		payload["staff_id"] = staff.StaffID
+	}
+	if billID := billIDFromPayload(envelope.Payload); billID != "" {
+		payload["bill_id"] = billID
 	}
 
 	encoded, err := json.Marshal(payload)

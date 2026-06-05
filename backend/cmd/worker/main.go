@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +19,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
+	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
 )
 
@@ -42,12 +45,23 @@ type Handler func(context.Context, Job) error
 
 type Registry map[string]Handler
 
-func defaultRegistry() Registry {
-	return Registry{
+func defaultRegistry(projectors ...*billing.Projector) Registry {
+	registry := Registry{
 		"noop": func(context.Context, Job) error {
 			return nil
 		},
 	}
+	for _, projector := range projectors {
+		if projector == nil {
+			continue
+		}
+		registry[billing.ProjectEventJobKind] = func(ctx context.Context, job Job) error {
+			return projector.ProjectOutboxEvent(ctx, job.Payload)
+		}
+		break
+	}
+
+	return registry
 }
 
 func (r Registry) Handle(ctx context.Context, job Job) error {
@@ -57,6 +71,16 @@ func (r Registry) Handle(ctx context.Context, job Job) error {
 	}
 
 	return handler(ctx, job)
+}
+
+func (r Registry) Kinds() []string {
+	kinds := make([]string, 0, len(r))
+	for kind := range r {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+
+	return kinds
 }
 
 type Worker struct {
@@ -97,7 +121,13 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	defer pool.Close()
 
-	worker := newWorker(pool, defaultRegistry(), logger)
+	appDB, err := db.Open(ctx, cfg.Database.AppURL)
+	if err != nil {
+		return err
+	}
+	defer appDB.Close()
+
+	worker := newWorker(pool, defaultRegistry(billing.NewProjector(appDB)), logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
 	return worker.Run(ctx)
 }
@@ -192,7 +222,7 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 		}
 	}()
 
-	job, found, err := w.lockNextJob(ctx, tx)
+	job, found, err := w.lockNextJob(ctx, tx, w.registry.Kinds())
 	if err != nil {
 		return false, err
 	}
@@ -217,17 +247,22 @@ func (w *Worker) ProcessOne(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (w *Worker) lockNextJob(ctx context.Context, tx pgx.Tx) (Job, bool, error) {
+func (w *Worker) lockNextJob(ctx context.Context, tx pgx.Tx, kinds []string) (Job, bool, error) {
+	if len(kinds) == 0 {
+		return Job{}, false, nil
+	}
+
 	var job Job
 	if err := tx.QueryRow(ctx, `
 		SELECT id, org_id, kind, payload, attempts, max_attempts
 		FROM jobs
 		WHERE status = 'PENDING'
 			AND run_after <= now()
+			AND kind = ANY($1::text[])
 		ORDER BY run_after, id
 		FOR UPDATE SKIP LOCKED
 		LIMIT 1
-	`).Scan(&job.ID, &job.OrgID, &job.Kind, &job.Payload, &job.Attempts, &job.MaxAttempts); err != nil {
+	`, kinds).Scan(&job.ID, &job.OrgID, &job.Kind, &job.Payload, &job.Attempts, &job.MaxAttempts); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Job{}, false, nil
 		}

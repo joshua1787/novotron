@@ -193,7 +193,7 @@ func seedWorkerJob(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID,
 	var jobID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO jobs (org_id, kind, payload, run_after, max_attempts)
-		VALUES ($1, $2, '{}'::jsonb, now() - INTERVAL '1 minute', $3)
+		VALUES ($1, $2, '{}'::jsonb, TIMESTAMPTZ '2000-01-01 00:00:00+00', $3)
 		RETURNING id
 	`, orgID, kind, maxAttempts).Scan(&jobID); err != nil {
 		t.Fatalf("insert worker test job: %v", err)

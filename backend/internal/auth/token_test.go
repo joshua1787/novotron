@@ -161,12 +161,18 @@ func TestTamperedJWTRejected(t *testing.T) {
 		t.Fatalf("IssueAccessToken: %v", err)
 	}
 
-	tampered := token[:len(token)-1]
-	if strings.HasSuffix(token, "a") {
-		tampered += "b"
-	} else {
-		tampered += "a"
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[1] == "" {
+		t.Fatalf("issued token has unexpected JWT shape: %q", token)
 	}
+	replacement := "a"
+	if strings.HasPrefix(parts[1], replacement) {
+		replacement = "b"
+	} else {
+		replacement = "a"
+	}
+	parts[1] = replacement + parts[1][1:]
+	tampered := strings.Join(parts, ".")
 
 	if _, err := service.ParseAccessToken(tampered); err == nil {
 		t.Fatal("ParseAccessToken tampered token: expected error")
