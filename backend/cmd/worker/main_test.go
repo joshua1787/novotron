@@ -48,6 +48,14 @@ func TestDefaultRegistryCanRegisterAlertGenerator(t *testing.T) {
 	}
 }
 
+func TestDefaultRegistryCanRegisterPrecisionReviewer(t *testing.T) {
+	registry := registerPrecisionReviewer(defaultRegistry(), rules.NewPrecisionReviewer(nil))
+
+	if _, ok := registry[rules.ReviewPrecisionJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", rules.ReviewPrecisionJobKind)
+	}
+}
+
 func TestWorkerProcessesNoopJob(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

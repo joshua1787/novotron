@@ -96,6 +96,21 @@ func registerAlertGenerator(registry Registry, generator *alerts.Generator) Regi
 	return registry
 }
 
+func registerPrecisionReviewer(registry Registry, reviewer *rules.PrecisionReviewer) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if reviewer == nil {
+		return registry
+	}
+
+	registry[rules.ReviewPrecisionJobKind] = func(ctx context.Context, job Job) error {
+		return reviewer.HandleJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -162,6 +177,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registry := defaultRegistry(billing.NewProjector(appDB))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
 	registerAlertGenerator(registry, alerts.NewGenerator(appDB, rules.NewEngine(appDB)))
+	registerPrecisionReviewer(registry, rules.NewPrecisionReviewer(appDB))
 
 	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)

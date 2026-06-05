@@ -22,6 +22,7 @@ type Alert struct {
 	CreatedAt      pgtype.Timestamptz
 	ReviewedAt     pgtype.Timestamptz
 	ReviewedBy     pgtype.UUID
+	Visibility     string
 }
 
 type AlertEvidenceEvent struct {
@@ -250,6 +251,30 @@ type Recipe struct {
 	IngredientID pgtype.UUID
 	QtyPerUnit   pgtype.Numeric
 	CreatedAt    pgtype.Timestamptz
+}
+
+type RulePrecision struct {
+	ID            pgtype.UUID
+	OrgID         pgtype.UUID
+	RuleKey       string
+	ReviewedCount int32
+	UsefulCount   int32
+	Precision     pgtype.Numeric
+	Threshold     pgtype.Numeric
+	LowPrecision  bool
+	ComputedAt    pgtype.Timestamptz
+}
+
+type RulePrecisionDecision struct {
+	ID            pgtype.UUID
+	OrgID         pgtype.UUID
+	RuleKey       string
+	Decision      string
+	ReviewedCount int32
+	UsefulCount   int32
+	Precision     pgtype.Numeric
+	Threshold     pgtype.Numeric
+	CreatedAt     pgtype.Timestamptz
 }
 
 type ShiftSession struct {
