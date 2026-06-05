@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"novotron/backend/internal/alerts"
 	"novotron/backend/internal/auth"
 	"novotron/backend/internal/billing"
 	"novotron/backend/internal/catalog"
@@ -182,6 +183,14 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		billQueryService := billing.NewQueryService(database)
 		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills", billQueryService.HandleListBills)
 		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills/{id}", billQueryService.HandleGetBill)
+
+		alertQueryService := alerts.NewQueryService(database)
+		router.Group(func(r chi.Router) {
+			r.Use(auth.AuthMiddleware(tokenService))
+			r.Use(auth.RequireOwner)
+			r.Get("/v1/alerts", alertQueryService.HandleListAlerts)
+			r.Get("/v1/alerts/{id}", alertQueryService.HandleGetAlert)
+		})
 
 		shiftService := shifts.NewService(database)
 		router.Group(func(r chi.Router) {
