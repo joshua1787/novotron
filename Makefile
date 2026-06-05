@@ -50,7 +50,7 @@ GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down migrate migrate-down sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy ci tools
+.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -58,16 +58,23 @@ up:
 down:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
 
-migrate: $(GOOSE)
+migrate:
 	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
-		"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" up; \
+		go run ./backend/cmd/migrate -dir "$(GOOSE_DIR)" up; \
 	else \
 		echo "goose migrations not present yet; skipping"; \
 	fi
 
-migrate-down: $(GOOSE)
+migrate-down:
 	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
-		"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" down; \
+		go run ./backend/cmd/migrate -dir "$(GOOSE_DIR)" down; \
+	else \
+		echo "goose migrations not present yet; skipping"; \
+	fi
+
+migrate-status:
+	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
+		go run ./backend/cmd/migrate -dir "$(GOOSE_DIR)" status; \
 	else \
 		echo "goose migrations not present yet; skipping"; \
 	fi
