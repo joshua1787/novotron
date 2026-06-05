@@ -27,6 +27,14 @@ const (
 	stockRLSMismatchedIngredient = "86000000-0000-0000-0000-000000000003"
 )
 
+const (
+	alertsRLSOrgA           = "18000000-0000-0000-0000-000000000001"
+	alertsRLSOrgB           = "18000000-0000-0000-0000-000000000002"
+	alertsRLSOutletB        = "28000000-0000-0000-0000-000000000002"
+	alertsRLSStaffB         = "48000000-0000-0000-0000-000000000002"
+	alertsRLSMismatchedTask = "9e000000-0000-0000-0000-000000000003"
+)
+
 func TestTenantRLSPolicies(t *testing.T) {
 	adminDSN := os.Getenv("DATABASE_URL")
 	if adminDSN == "" {
@@ -161,6 +169,73 @@ func TestStockTenantRLSPolicies(t *testing.T) {
 	setCurrentOrg(t, ctx, appTx, stockRLSOrgA)
 	assertStockVisibilityScopedToOrg(t, ctx, appTx)
 	assertMismatchedIngredientInsertRejected(t, ctx, appTx)
+}
+
+func TestAlertsTasksTenantRLSPolicies(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	adminConn, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatalf("open admin database: %v", err)
+	}
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+
+	if err := adminConn.PingContext(ctx); err != nil {
+		t.Skipf("admin database unavailable: %v", err)
+	}
+
+	var migrated bool
+	if err := adminConn.QueryRowContext(ctx, `
+		SELECT to_regclass('public.tasks') IS NOT NULL
+			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_app')
+	`).Scan(&migrated); err != nil {
+		t.Fatalf("check alerts tasks RLS migration state: %v", err)
+	}
+	if !migrated {
+		t.Skip("alerts tasks RLS migration is not applied")
+	}
+
+	cleanupAlertsTasksRLSFixtures(t, ctx, adminConn)
+	defer cleanupAlertsTasksRLSFixtures(t, ctx, adminConn)
+	seedAlertsTasksRLSFixtures(t, ctx, adminConn)
+
+	appConn, err := sql.Open("pgx", appDSN)
+	if err != nil {
+		t.Fatalf("open app database: %v", err)
+	}
+	defer func() {
+		if err := appConn.Close(); err != nil {
+			t.Fatalf("close app database: %v", err)
+		}
+	}()
+
+	if err := appConn.PingContext(ctx); err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+
+	appTx, err := appConn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin app transaction: %v", err)
+	}
+	defer rollbackTestTx(t, appTx)
+
+	setCurrentOrg(t, ctx, appTx, alertsRLSOrgA)
+	assertAlertsTasksVisibilityScopedToOrg(t, ctx, appTx)
+	assertMismatchedTaskInsertRejected(t, ctx, appTx)
 }
 
 func assertAppRoleCannotBypassRLS(t *testing.T, ctx context.Context, conn *sql.DB) {
@@ -469,6 +544,315 @@ func cleanupStockRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
 	`)
 }
 
+func seedAlertsTasksRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
+	t.Helper()
+
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO organizations (id, name, gstin)
+		VALUES
+			('18000000-0000-0000-0000-000000000001', 'Alerts RLS Org A', '29ABCDE1234F1Z5'),
+			('18000000-0000-0000-0000-000000000002', 'Alerts RLS Org B', '29ABCDE1234F1Z6')
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO outlets (id, org_id, name, address, gstin, place_of_supply)
+		VALUES
+			(
+				'28000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'Alerts RLS Outlet A',
+				'Bengaluru',
+				'29ABCDE1234F1Z5',
+				'KA'
+			),
+			(
+				'28000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'Alerts RLS Outlet B',
+				'Bengaluru',
+				'29ABCDE1234F1Z6',
+				'KA'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO users (id, org_id, role, email, password_hash, status)
+		VALUES
+			(
+				'38000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'OWNER',
+				'owner-alerts-rls-a@example.test',
+				'hashed-password-a',
+				'ACTIVE'
+			),
+			(
+				'38000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'OWNER',
+				'owner-alerts-rls-b@example.test',
+				'hashed-password-b',
+				'ACTIVE'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO staff (
+			id,
+			org_id,
+			current_outlet_id,
+			role,
+			display_name,
+			pin_hash,
+			status,
+			consent_given_at
+		)
+		VALUES
+			(
+				'48000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'28000000-0000-0000-0000-000000000001',
+				'MANAGER',
+				'Alerts RLS Manager A',
+				'hashed-pin-a',
+				'ACTIVE',
+				now()
+			),
+			(
+				'48000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'28000000-0000-0000-0000-000000000002',
+				'MANAGER',
+				'Alerts RLS Manager B',
+				'hashed-pin-b',
+				'ACTIVE',
+				now()
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO devices (id, org_id, outlet_id, public_key, status)
+		VALUES
+			(
+				'68000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'28000000-0000-0000-0000-000000000001',
+				'alerts-rls-public-key-a',
+				'ACTIVE'
+			),
+			(
+				'68000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'28000000-0000-0000-0000-000000000002',
+				'alerts-rls-public-key-b',
+				'ACTIVE'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO event_idempotency_keys (device_id, local_seq, event_id, org_id)
+		VALUES
+			(
+				'68000000-0000-0000-0000-000000000001',
+				1,
+				'78000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001'
+			),
+			(
+				'68000000-0000-0000-0000-000000000002',
+				1,
+				'78000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO baselines (
+			id,
+			org_id,
+			outlet_id,
+			staff_id,
+			metric,
+			shift_type,
+			"window",
+			mean,
+			stddev,
+			sample_size
+		)
+		VALUES
+			(
+				'8d000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'28000000-0000-0000-0000-000000000001',
+				'48000000-0000-0000-0000-000000000001',
+				'void_rate',
+				'dinner',
+				'last_28_days',
+				0.02,
+				0.005,
+				28
+			),
+			(
+				'8d000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'28000000-0000-0000-0000-000000000002',
+				'48000000-0000-0000-0000-000000000002',
+				'void_rate',
+				'dinner',
+				'last_28_days',
+				0.02,
+				0.005,
+				28
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO alerts (
+			id,
+			org_id,
+			outlet_id,
+			rule_key,
+			severity,
+			staff_id,
+			summary_text,
+			evidence
+		)
+		VALUES
+			(
+				'9b000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'28000000-0000-0000-0000-000000000001',
+				'void_spike',
+				'critical',
+				'48000000-0000-0000-0000-000000000001',
+				'Void rate is above baseline.',
+				'{"count":3}'::jsonb
+			),
+			(
+				'9b000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'28000000-0000-0000-0000-000000000002',
+				'void_spike',
+				'critical',
+				'48000000-0000-0000-0000-000000000002',
+				'Void rate is above baseline.',
+				'{"count":3}'::jsonb
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO alert_evidence_events (alert_id, org_id, event_id)
+		VALUES
+			(
+				'9b000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'78000000-0000-0000-0000-000000000001'
+			),
+			(
+				'9b000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'78000000-0000-0000-0000-000000000002'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO tasks (
+			id,
+			org_id,
+			outlet_id,
+			alert_id,
+			assignee_staff_id,
+			title,
+			detail
+		)
+		VALUES
+			(
+				'9c000000-0000-0000-0000-000000000001',
+				'18000000-0000-0000-0000-000000000001',
+				'28000000-0000-0000-0000-000000000001',
+				'9b000000-0000-0000-0000-000000000001',
+				'48000000-0000-0000-0000-000000000001',
+				'Review void spike',
+				'Check suspicious voided bills from the dinner shift.'
+			),
+			(
+				'9c000000-0000-0000-0000-000000000002',
+				'18000000-0000-0000-0000-000000000002',
+				'28000000-0000-0000-0000-000000000002',
+				'9b000000-0000-0000-0000-000000000002',
+				'48000000-0000-0000-0000-000000000002',
+				'Review void spike',
+				'Check suspicious voided bills from the dinner shift.'
+			)
+	`)
+}
+
+func cleanupAlertsTasksRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
+	t.Helper()
+
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM tasks
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM alert_evidence_events
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM baselines
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM alerts
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM event_idempotency_keys
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM devices
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM staff
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM users
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM outlets
+		WHERE org_id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM organizations
+		WHERE id IN (
+			'18000000-0000-0000-0000-000000000001',
+			'18000000-0000-0000-0000-000000000002'
+		)
+	`)
+}
+
 func cleanupRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
 	t.Helper()
 
@@ -612,6 +996,74 @@ func assertStockVisibilityScopedToOrg(t *testing.T, ctx context.Context, tx *sql
 	}
 }
 
+func assertAlertsTasksVisibilityScopedToOrg(t *testing.T, ctx context.Context, tx *sql.Tx) {
+	t.Helper()
+
+	var visibleBaselines int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM baselines`).Scan(&visibleBaselines); err != nil {
+		t.Fatalf("count visible baselines: %v", err)
+	}
+	if visibleBaselines != 1 {
+		t.Fatalf("visible baseline count = %d, want 1", visibleBaselines)
+	}
+
+	var orgBBaselines int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM baselines WHERE org_id = $1`, alertsRLSOrgB).Scan(&orgBBaselines); err != nil {
+		t.Fatalf("count org B baselines from org A context: %v", err)
+	}
+	if orgBBaselines != 0 {
+		t.Fatalf("org B baseline count from org A context = %d, want 0", orgBBaselines)
+	}
+
+	var visibleAlerts int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM alerts`).Scan(&visibleAlerts); err != nil {
+		t.Fatalf("count visible alerts: %v", err)
+	}
+	if visibleAlerts != 1 {
+		t.Fatalf("visible alert count = %d, want 1", visibleAlerts)
+	}
+
+	var orgBAlerts int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE org_id = $1`, alertsRLSOrgB).Scan(&orgBAlerts); err != nil {
+		t.Fatalf("count org B alerts from org A context: %v", err)
+	}
+	if orgBAlerts != 0 {
+		t.Fatalf("org B alert count from org A context = %d, want 0", orgBAlerts)
+	}
+
+	var visibleEvidence int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM alert_evidence_events`).Scan(&visibleEvidence); err != nil {
+		t.Fatalf("count visible alert evidence events: %v", err)
+	}
+	if visibleEvidence != 1 {
+		t.Fatalf("visible alert evidence event count = %d, want 1", visibleEvidence)
+	}
+
+	var orgBEvidence int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM alert_evidence_events WHERE org_id = $1`, alertsRLSOrgB).Scan(&orgBEvidence); err != nil {
+		t.Fatalf("count org B alert evidence events from org A context: %v", err)
+	}
+	if orgBEvidence != 0 {
+		t.Fatalf("org B alert evidence event count from org A context = %d, want 0", orgBEvidence)
+	}
+
+	var visibleTasks int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM tasks`).Scan(&visibleTasks); err != nil {
+		t.Fatalf("count visible tasks: %v", err)
+	}
+	if visibleTasks != 1 {
+		t.Fatalf("visible task count = %d, want 1", visibleTasks)
+	}
+
+	var orgBTasks int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE org_id = $1`, alertsRLSOrgB).Scan(&orgBTasks); err != nil {
+		t.Fatalf("count org B tasks from org A context: %v", err)
+	}
+	if orgBTasks != 0 {
+		t.Fatalf("org B task count from org A context = %d, want 0", orgBTasks)
+	}
+}
+
 func assertMismatchedOrgInsertRejected(t *testing.T, ctx context.Context, tx *sql.Tx) {
 	t.Helper()
 
@@ -675,5 +1127,32 @@ func assertMismatchedIngredientInsertRejected(t *testing.T, ctx context.Context,
 	}
 	if pgErr.Code != "42501" {
 		t.Fatalf("mismatched ingredient insert SQLSTATE = %s, want 42501", pgErr.Code)
+	}
+}
+
+func assertMismatchedTaskInsertRejected(t *testing.T, ctx context.Context, tx *sql.Tx) {
+	t.Helper()
+
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO tasks (
+			id,
+			org_id,
+			outlet_id,
+			assignee_staff_id,
+			title,
+			detail
+		)
+		VALUES ($1, $2, $3, $4, 'Blocked Task', 'This task belongs to another org.')
+	`, alertsRLSMismatchedTask, alertsRLSOrgB, alertsRLSOutletB, alertsRLSStaffB)
+	if err == nil {
+		t.Fatal("mismatched task insert succeeded")
+	}
+
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		t.Fatalf("mismatched task insert error type = %T, want *pgconn.PgError", err)
+	}
+	if pgErr.Code != "42501" {
+		t.Fatalf("mismatched task insert SQLSTATE = %s, want 42501", pgErr.Code)
 	}
 }
