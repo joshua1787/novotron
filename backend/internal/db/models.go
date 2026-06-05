@@ -23,6 +23,7 @@ type Alert struct {
 	ReviewedAt     pgtype.Timestamptz
 	ReviewedBy     pgtype.UUID
 	Visibility     string
+	ReviewNote     pgtype.Text
 }
 
 type AlertEvidenceEvent struct {

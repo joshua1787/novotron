@@ -73,6 +73,7 @@ type AlertSummary struct {
 	CreatedAt      time.Time       `json:"created_at"`
 	ReviewedAt     *time.Time      `json:"reviewed_at,omitempty"`
 	ReviewedBy     *string         `json:"reviewed_by,omitempty"`
+	ReviewNote     *string         `json:"review_note,omitempty"`
 }
 
 // AlertNumbers exposes the numeric evidence the owner cockpit charts.
@@ -313,7 +314,8 @@ func queryAlertSummaries(ctx context.Context, tx pgx.Tx, request ListAlertsReque
 			visibility,
 			created_at,
 			reviewed_at,
-			reviewed_by::text
+			reviewed_by::text,
+			review_note
 		FROM alerts
 		WHERE %s
 		ORDER BY
@@ -365,7 +367,8 @@ func queryAlertSummary(ctx context.Context, tx pgx.Tx, alertID string) (AlertSum
 			visibility,
 			created_at,
 			reviewed_at,
-			reviewed_by::text
+			reviewed_by::text,
+			review_note
 		FROM alerts
 		WHERE id = $1::uuid
 	`, alertID)
@@ -452,6 +455,7 @@ func scanAlertSummary(scanner alertSummaryScanner) (AlertSummary, error) {
 	var summaryText pgtype.Text
 	var reviewedAt pgtype.Timestamptz
 	var reviewedBy pgtype.Text
+	var reviewNote pgtype.Text
 
 	if err := scanner.Scan(
 		&alert.ID,
@@ -467,6 +471,7 @@ func scanAlertSummary(scanner alertSummaryScanner) (AlertSummary, error) {
 		&alert.CreatedAt,
 		&reviewedAt,
 		&reviewedBy,
+		&reviewNote,
 	); err != nil {
 		return AlertSummary{}, fmt.Errorf("scan alert summary: %w", err)
 	}
@@ -478,6 +483,7 @@ func scanAlertSummary(scanner alertSummaryScanner) (AlertSummary, error) {
 	}
 	alert.ReviewedAt = alertTimePtr(reviewedAt)
 	alert.ReviewedBy = alertTextPtr(reviewedBy)
+	alert.ReviewNote = alertTextPtr(reviewNote)
 	alert.Numbers = extractAlertNumbers(alert.Evidence)
 
 	return alert, nil

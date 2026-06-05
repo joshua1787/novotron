@@ -190,6 +190,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Use(auth.RequireOwner)
 			r.Get("/v1/alerts", alertQueryService.HandleListAlerts)
 			r.Get("/v1/alerts/{id}", alertQueryService.HandleGetAlert)
+			r.Post("/v1/alerts/{id}/review", alertQueryService.HandleReviewAlert)
 		})
 
 		shiftService := shifts.NewService(database)

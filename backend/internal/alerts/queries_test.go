@@ -148,6 +148,7 @@ func alertQueryTestRouter(database *db.DB, tokenService *auth.TokenService) http
 		r.Use(auth.RequireOwner)
 		r.Get("/v1/alerts", service.HandleListAlerts)
 		r.Get("/v1/alerts/{id}", service.HandleGetAlert)
+		r.Post("/v1/alerts/{id}/review", service.HandleReviewAlert)
 	})
 
 	return router
@@ -306,6 +307,13 @@ func alertQuerySchemaReady(t *testing.T, ctx context.Context, conn *sql.DB) bool
 				WHERE table_schema = 'public'
 				  AND table_name = 'alerts'
 				  AND column_name = 'visibility'
+			)
+			AND EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_schema = 'public'
+				  AND table_name = 'alerts'
+				  AND column_name = 'review_note'
 			)
 			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_app')
 	`).Scan(&migrated); err != nil {

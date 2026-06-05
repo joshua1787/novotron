@@ -169,6 +169,59 @@ func reviewOrgPrecisionTx(ctx context.Context, tx pgx.Tx, orgID string, options 
 	return results, nil
 }
 
+// ReviewRulePrecisionTx recomputes precision for one reviewed rule inside an existing tenant transaction.
+func ReviewRulePrecisionTx(ctx context.Context, tx pgx.Tx, orgID string, ruleKey string, options PrecisionReviewOptions) (PrecisionReviewResult, bool, error) {
+	if tx == nil {
+		return PrecisionReviewResult{}, false, fmt.Errorf("precision review transaction is nil")
+	}
+	orgID = strings.TrimSpace(orgID)
+	ruleKey = strings.TrimSpace(ruleKey)
+	if orgID == "" {
+		return PrecisionReviewResult{}, false, fmt.Errorf("precision review org id is required")
+	}
+	if ruleKey == "" {
+		return PrecisionReviewResult{}, false, fmt.Errorf("precision review rule key is required")
+	}
+	options = normalizePrecisionOptions(options, time.Now().UTC())
+	if options.Threshold <= 0 || options.Threshold > 1 {
+		return PrecisionReviewResult{}, false, fmt.Errorf("precision threshold must be > 0 and <= 1")
+	}
+
+	var result PrecisionReviewResult
+	err := tx.QueryRow(ctx, `
+		SELECT
+			rule_key,
+			COUNT(*)::integer AS reviewed_count,
+			COUNT(*) FILTER (WHERE status = 'USEFUL')::integer AS useful_count
+		FROM alerts
+		WHERE org_id = $1::uuid
+		  AND rule_key = $2
+		  AND status IN ('USEFUL', 'FALSE_ALARM', 'RESOLVED', 'NEEDS_FOLLOWUP')
+		GROUP BY rule_key
+		HAVING COUNT(*) >= $3
+	`, orgID, ruleKey, options.MinReviewed).Scan(&result.RuleKey, &result.ReviewedCount, &result.UsefulCount)
+	switch {
+	case err == nil:
+	case errors.Is(err, pgx.ErrNoRows):
+		return PrecisionReviewResult{}, false, nil
+	default:
+		return PrecisionReviewResult{}, false, fmt.Errorf("load rule precision sample: %w", err)
+	}
+
+	result.Threshold = options.Threshold
+	result.Precision = float64(result.UsefulCount) / float64(result.ReviewedCount)
+	result.LowPrecision = result.Precision < options.Threshold
+
+	if err := persistPrecisionDecision(ctx, tx, orgID, result, options.AsOf); err != nil {
+		return PrecisionReviewResult{}, false, err
+	}
+	if err := applyLowPrecisionVisibility(ctx, tx, orgID, result); err != nil {
+		return PrecisionReviewResult{}, false, err
+	}
+
+	return result, true, nil
+}
+
 func persistPrecisionDecision(ctx context.Context, tx pgx.Tx, orgID string, result PrecisionReviewResult, asOf time.Time) error {
 	var previousLow bool
 	var hadPrevious bool
