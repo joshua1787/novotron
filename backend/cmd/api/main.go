@@ -188,6 +188,8 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Get("/v1/menu-items/{id}", catalogService.HandleGetMenuItem)
 			r.Patch("/v1/menu-items/{id}", catalogService.HandleUpdateMenuItem)
 			r.Delete("/v1/menu-items/{id}", catalogService.HandleDeleteMenuItem)
+			r.Get("/v1/menu-items/{id}/recipe", catalogService.HandleGetRecipe)
+			r.Put("/v1/menu-items/{id}/recipe", catalogService.HandleSetRecipe)
 		})
 	}
 

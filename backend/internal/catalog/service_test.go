@@ -152,6 +152,126 @@ func TestCatalogCRUDSeedAndPriceAudit(t *testing.T) {
 	getCatalog(t, router, ownerToken, "/v1/ingredients/"+ingredient.ID, http.StatusNotFound)
 }
 
+func TestRecipeSetGetAndAllowsMissingRecipes(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	adminConn := openCatalogAdminDB(t, ctx, adminDSN)
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if !catalogSchemaReady(t, ctx, adminConn) {
+		t.Skip("catalog recipe schema is not migrated")
+	}
+
+	fixture := seedCatalogFixture(t, ctx, adminConn)
+	defer cleanupCatalogFixture(t, ctx, adminConn, fixture)
+
+	database, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer database.Close()
+
+	tokenService := newCatalogTokenService(t)
+	router := catalogTestRouter(database, tokenService)
+	ownerToken := issueCatalogToken(t, tokenService, fixture.OrgID, fixture.OwnerUserID, auth.RoleOwner)
+	otherOwnerToken := issueCatalogToken(t, tokenService, fixture.OtherOrgID, fixture.OtherOwnerID, auth.RoleOwner)
+
+	milk := postCatalogJSON[Ingredient](t, router, ownerToken, "/v1/ingredients", http.StatusCreated, map[string]any{
+		"name": "Milk",
+		"unit": "ml",
+	})
+	coffee := postCatalogJSON[Ingredient](t, router, ownerToken, "/v1/ingredients", http.StatusCreated, map[string]any{
+		"name": "Coffee Decoction",
+		"unit": "ml",
+	})
+	otherOrgIngredient := postCatalogJSON[Ingredient](t, router, otherOwnerToken, "/v1/ingredients", http.StatusCreated, map[string]any{
+		"name": "Other Org Milk",
+		"unit": "ml",
+	})
+
+	menuItem := postCatalogJSON[MenuItem](t, router, ownerToken, "/v1/menu-items", http.StatusCreated, map[string]any{
+		"outlet_id":    fixture.OutletID,
+		"name":         "Recipe Filter Coffee",
+		"price_minor":  5000,
+		"category":     "Beverages",
+		"hsn_sac_code": "996331",
+	})
+	noRecipeItem := postCatalogJSON[MenuItem](t, router, ownerToken, "/v1/menu-items", http.StatusCreated, map[string]any{
+		"outlet_id":    fixture.OutletID,
+		"name":         "Setup Later Item",
+		"price_minor":  7000,
+		"category":     "Beverages",
+		"hsn_sac_code": "996331",
+	})
+
+	missingRecipe := getCatalogJSON[RecipeResponse](t, router, ownerToken, "/v1/menu-items/"+noRecipeItem.ID+"/recipe", http.StatusOK)
+	if missingRecipe.MenuItem.ID != noRecipeItem.ID || len(missingRecipe.Ingredients) != 0 {
+		t.Fatalf("missing recipe response = %+v, want item with no ingredients", missingRecipe)
+	}
+
+	recipe := putCatalogJSON[RecipeResponse](t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusOK, map[string]any{
+		"ingredients": []map[string]any{
+			{"ingredient_id": milk.ID, "qty_per_unit": "120.5000"},
+			{"ingredient_id": coffee.ID, "qty_per_unit": 30},
+		},
+	})
+	if recipe.MenuItem.ID != menuItem.ID || len(recipe.Ingredients) != 2 {
+		t.Fatalf("recipe response = %+v, want two ingredients for menu item", recipe)
+	}
+	assertRecipeIngredient(t, recipe.Ingredients, milk.ID, "Milk", "ml", "120.5000")
+	assertRecipeIngredient(t, recipe.Ingredients, coffee.ID, "Coffee Decoction", "ml", "30.0000")
+	assertRecipeAuditEvent(t, ctx, adminConn, fixture, menuItem.ID, 0, 2)
+
+	loaded := getCatalogJSON[RecipeResponse](t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusOK)
+	if len(loaded.Ingredients) != 2 {
+		t.Fatalf("loaded recipe ingredients = %d, want 2", len(loaded.Ingredients))
+	}
+
+	putCatalog(t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusBadRequest, map[string]any{
+		"ingredients": []map[string]any{
+			{"ingredient_id": milk.ID, "qty_per_unit": "1.0000"},
+			{"ingredient_id": milk.ID, "qty_per_unit": "2.0000"},
+		},
+	})
+	putCatalog(t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusBadRequest, map[string]any{
+		"ingredients": []map[string]any{
+			{"ingredient_id": milk.ID, "qty_per_unit": "0"},
+		},
+	})
+	putCatalog(t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusNotFound, map[string]any{
+		"ingredients": []map[string]any{
+			{"ingredient_id": otherOrgIngredient.ID, "qty_per_unit": "1.0000"},
+		},
+	})
+	afterFailedReplace := getCatalogJSON[RecipeResponse](t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusOK)
+	if len(afterFailedReplace.Ingredients) != 2 {
+		t.Fatalf("recipe after failed replace has %d ingredients, want original 2", len(afterFailedReplace.Ingredients))
+	}
+
+	cleared := putCatalogJSON[RecipeResponse](t, router, ownerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusOK, map[string]any{
+		"ingredients": []map[string]any{},
+	})
+	if len(cleared.Ingredients) != 0 {
+		t.Fatalf("cleared recipe ingredients = %+v, want empty", cleared.Ingredients)
+	}
+	assertRecipeAuditEvent(t, ctx, adminConn, fixture, menuItem.ID, 2, 0)
+
+	getCatalog(t, router, otherOwnerToken, "/v1/menu-items/"+menuItem.ID+"/recipe", http.StatusNotFound)
+}
+
 func catalogTestRouter(database *db.DB, tokenService *auth.TokenService) http.Handler {
 	router := chi.NewRouter()
 	service := NewService(database)
@@ -169,6 +289,8 @@ func catalogTestRouter(database *db.DB, tokenService *auth.TokenService) http.Ha
 		r.Get("/v1/menu-items/{id}", service.HandleGetMenuItem)
 		r.Patch("/v1/menu-items/{id}", service.HandleUpdateMenuItem)
 		r.Delete("/v1/menu-items/{id}", service.HandleDeleteMenuItem)
+		r.Get("/v1/menu-items/{id}/recipe", service.HandleGetRecipe)
+		r.Put("/v1/menu-items/{id}/recipe", service.HandleSetRecipe)
 	})
 
 	return router
@@ -185,6 +307,13 @@ func patchCatalogJSON[T any](t *testing.T, handler http.Handler, token string, p
 	t.Helper()
 
 	rec := patchCatalog(t, handler, token, path, wantStatus, payload)
+	return decodeCatalogTestJSON[T](t, rec)
+}
+
+func putCatalogJSON[T any](t *testing.T, handler http.Handler, token string, path string, wantStatus int, payload map[string]any) T {
+	t.Helper()
+
+	rec := putCatalog(t, handler, token, path, wantStatus, payload)
 	return decodeCatalogTestJSON[T](t, rec)
 }
 
@@ -205,6 +334,12 @@ func patchCatalog(t *testing.T, handler http.Handler, token string, path string,
 	t.Helper()
 
 	return doCatalog(t, handler, catalogRequest(t, http.MethodPatch, path, token, payload), wantStatus)
+}
+
+func putCatalog(t *testing.T, handler http.Handler, token string, path string, wantStatus int, payload map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+
+	return doCatalog(t, handler, catalogRequest(t, http.MethodPut, path, token, payload), wantStatus)
 }
 
 func getCatalog(t *testing.T, handler http.Handler, token string, path string, wantStatus int) *httptest.ResponseRecorder {
@@ -282,6 +417,7 @@ func catalogSchemaReady(t *testing.T, ctx context.Context, conn *sql.DB) bool {
 	if err := conn.QueryRowContext(ctx, `
 		SELECT to_regclass('public.ingredients') IS NOT NULL
 			AND to_regclass('public.menu_items') IS NOT NULL
+			AND to_regclass('public.recipes') IS NOT NULL
 			AND to_regclass('public.audit_events') IS NOT NULL
 	`).Scan(&migrated); err != nil {
 		t.Fatalf("check catalog schema state: %v", err)
@@ -341,6 +477,7 @@ func cleanupCatalogFixture(t *testing.T, ctx context.Context, conn *sql.DB, fixt
 	orgIDs := []string{fixture.OrgID, fixture.OtherOrgID}
 	for _, query := range []string{
 		`DELETE FROM audit_events WHERE org_id = ANY($1)`,
+		`DELETE FROM recipes WHERE org_id = ANY($1)`,
 		`DELETE FROM menu_items WHERE org_id = ANY($1)`,
 		`DELETE FROM ingredients WHERE org_id = ANY($1)`,
 		`DELETE FROM users WHERE org_id = ANY($1)`,
@@ -349,6 +486,20 @@ func cleanupCatalogFixture(t *testing.T, ctx context.Context, conn *sql.DB, fixt
 	} {
 		execCatalogSQL(t, ctx, conn, query, orgIDs)
 	}
+}
+
+func assertRecipeIngredient(t *testing.T, ingredients []RecipeIngredient, ingredientID string, name string, unit string, quantity string) {
+	t.Helper()
+
+	for _, ingredient := range ingredients {
+		if ingredient.IngredientID == ingredientID {
+			if ingredient.IngredientName != name || ingredient.Unit != unit || ingredient.QtyPerUnit != quantity {
+				t.Fatalf("recipe ingredient = %+v, want %s/%s/%s", ingredient, name, unit, quantity)
+			}
+			return
+		}
+	}
+	t.Fatalf("recipe ingredient %s not found in %+v", ingredientID, ingredients)
 }
 
 func assertPriceAuditEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixture catalogFixture, menuItemID string, requestID string) {
@@ -370,6 +521,29 @@ func assertPriceAuditEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixt
 	}
 	if beforePrice != 5000 || afterPrice != 6500 {
 		t.Fatalf("audit price transition = %d -> %d, want 5000 -> 6500", beforePrice, afterPrice)
+	}
+}
+
+func assertRecipeAuditEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixture catalogFixture, menuItemID string, beforeCount int, afterCount int) {
+	t.Helper()
+
+	var gotBefore int
+	var gotAfter int
+	if err := conn.QueryRowContext(ctx, `
+		SELECT jsonb_array_length(before->'ingredients'), jsonb_array_length(after->'ingredients')
+		FROM audit_events
+		WHERE org_id = $1
+			AND actor_user_id = $2
+			AND action = 'menu_item.recipe_replaced'
+			AND target_type = 'menu_item'
+			AND target_id = $3
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, fixture.OrgID, fixture.OwnerUserID, menuItemID).Scan(&gotBefore, &gotAfter); err != nil {
+		t.Fatalf("load recipe audit event: %v", err)
+	}
+	if gotBefore != beforeCount || gotAfter != afterCount {
+		t.Fatalf("recipe audit ingredient counts = %d -> %d, want %d -> %d", gotBefore, gotAfter, beforeCount, afterCount)
 	}
 }
 

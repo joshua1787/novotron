@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	priceChangeAuditAction = "menu_item.price_changed"
-	defaultCatalogLimit    = 200
-	maxCatalogLimit        = 500
+	priceChangeAuditAction   = "menu_item.price_changed"
+	recipeReplaceAuditAction = "menu_item.recipe_replaced"
+	defaultCatalogLimit      = 200
+	maxCatalogLimit          = 500
 )
 
 var (
@@ -65,6 +66,16 @@ type MenuItem struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+// RecipeIngredient is one ingredient quantity used by a menu item recipe.
+type RecipeIngredient struct {
+	ID             string    `json:"id"`
+	IngredientID   string    `json:"ingredient_id"`
+	IngredientName string    `json:"ingredient_name"`
+	Unit           string    `json:"unit"`
+	QtyPerUnit     string    `json:"qty_per_unit"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 // ListIngredientsResponse is returned by GET /v1/ingredients.
 type ListIngredientsResponse struct {
 	Ingredients []Ingredient `json:"ingredients"`
@@ -82,6 +93,12 @@ type SeedDemoMenuResponse struct {
 	MenuItems []MenuItem `json:"menu_items"`
 	Created   int        `json:"created"`
 	Existing  int        `json:"existing"`
+}
+
+// RecipeResponse is returned by recipe set/get endpoints.
+type RecipeResponse struct {
+	MenuItem    MenuItem           `json:"menu_item"`
+	Ingredients []RecipeIngredient `json:"ingredients"`
 }
 
 type createIngredientRequest struct {
@@ -115,6 +132,17 @@ type updateMenuItemRequest struct {
 type seedDemoMenuRequest struct {
 	OutletID string `json:"outlet_id"`
 }
+
+type setRecipeRequest struct {
+	Ingredients []recipeIngredientRequest `json:"ingredients"`
+}
+
+type recipeIngredientRequest struct {
+	IngredientID string         `json:"ingredient_id"`
+	QtyPerUnit   recipeQuantity `json:"qty_per_unit"`
+}
+
+type recipeQuantity string
 
 type listIngredientsRequest struct {
 	Limit int
@@ -302,6 +330,39 @@ func (s *Service) HandleDeleteMenuItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// HandleGetRecipe processes GET /v1/menu-items/{id}/recipe.
+func (s *Service) HandleGetRecipe(w http.ResponseWriter, r *http.Request) {
+	response, err := s.GetRecipe(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeCatalogServiceError(w, err)
+		return
+	}
+
+	writeCatalogJSON(w, http.StatusOK, response)
+}
+
+// HandleSetRecipe processes PUT /v1/menu-items/{id}/recipe.
+func (s *Service) HandleSetRecipe(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		writeCatalogError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	var request setRecipeRequest
+	if err := decodeCatalogJSON(r, &request); err != nil {
+		writeCatalogError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	response, err := s.SetRecipe(r.Context(), principal, catalogRequestID(r), chi.URLParam(r, "id"), request)
+	if err != nil {
+		writeCatalogServiceError(w, err)
+		return
+	}
+
+	writeCatalogJSON(w, http.StatusOK, response)
 }
 
 func (s *Service) ListIngredients(ctx context.Context, request listIngredientsRequest) (ListIngredientsResponse, error) {
@@ -702,6 +763,114 @@ func (s *Service) DeleteMenuItem(ctx context.Context, id string) error {
 	})
 }
 
+func (s *Service) GetRecipe(ctx context.Context, menuItemID string) (RecipeResponse, error) {
+	if err := s.validate(); err != nil {
+		return RecipeResponse{}, err
+	}
+	menuItemID, err := requireUUID(menuItemID)
+	if err != nil {
+		return RecipeResponse{}, fmt.Errorf("%w: menu item id", ErrInvalidRequest)
+	}
+
+	var response RecipeResponse
+	err = s.database.Tx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+		item, err := queryMenuItem(txCtx, tx, menuItemID)
+		if err != nil {
+			return err
+		}
+		ingredients, err := queryRecipeIngredients(txCtx, tx, menuItemID)
+		if err != nil {
+			return err
+		}
+
+		response = RecipeResponse{
+			MenuItem:    item,
+			Ingredients: ingredients,
+		}
+		return nil
+	})
+	if err != nil {
+		return RecipeResponse{}, err
+	}
+
+	return response, nil
+}
+
+func (s *Service) SetRecipe(ctx context.Context, principal auth.Principal, requestID string, menuItemID string, request setRecipeRequest) (RecipeResponse, error) {
+	if err := s.validate(); err != nil {
+		return RecipeResponse{}, err
+	}
+	menuItemID, err := requireUUID(menuItemID)
+	if err != nil {
+		return RecipeResponse{}, fmt.Errorf("%w: menu item id", ErrInvalidRequest)
+	}
+	normalized, err := normalizeSetRecipe(request)
+	if err != nil {
+		return RecipeResponse{}, err
+	}
+
+	var response RecipeResponse
+	err = s.database.Tx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+		item, err := queryMenuItem(txCtx, tx, menuItemID)
+		if err != nil {
+			return err
+		}
+		before, err := queryRecipeIngredients(txCtx, tx, menuItemID)
+		if err != nil {
+			return err
+		}
+		for _, ingredient := range normalized.Ingredients {
+			if _, err := queryIngredient(txCtx, tx, ingredient.IngredientID); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.Exec(txCtx, `DELETE FROM recipes WHERE menu_item_id = $1`, menuItemID); err != nil {
+			return fmt.Errorf("clear recipe: %w", err)
+		}
+		for _, ingredient := range normalized.Ingredients {
+			if _, err := tx.Exec(txCtx, `
+				INSERT INTO recipes (org_id, menu_item_id, ingredient_id, qty_per_unit)
+				VALUES ($1, $2, $3, $4::numeric)
+			`, principal.OrgID, menuItemID, ingredient.IngredientID, string(ingredient.QtyPerUnit)); err != nil {
+				return fmt.Errorf("insert recipe ingredient: %w", err)
+			}
+		}
+
+		after, err := queryRecipeIngredients(txCtx, tx, menuItemID)
+		if err != nil {
+			return err
+		}
+		if err := audit.Record(txCtx, tx, audit.Event{
+			OrgID:       principal.OrgID,
+			ActorUserID: principal.UserID,
+			Action:      recipeReplaceAuditAction,
+			TargetType:  "menu_item",
+			TargetID:    menuItemID,
+			Before: map[string]any{
+				"ingredients": before,
+			},
+			After: map[string]any{
+				"ingredients": after,
+			},
+			RequestID: requestID,
+		}); err != nil {
+			return err
+		}
+
+		response = RecipeResponse{
+			MenuItem:    item,
+			Ingredients: after,
+		}
+		return nil
+	})
+	if err != nil {
+		return RecipeResponse{}, err
+	}
+
+	return response, nil
+}
+
 func (s *Service) validate() error {
 	if s == nil || s.database == nil {
 		return fmt.Errorf("catalog service is not configured")
@@ -886,6 +1055,93 @@ func normalizeUpdateMenuItem(request updateMenuItemRequest) (updateMenuItemReque
 	return request, nil
 }
 
+func normalizeSetRecipe(request setRecipeRequest) (setRecipeRequest, error) {
+	if request.Ingredients == nil {
+		return setRecipeRequest{}, fmt.Errorf("%w: ingredients", ErrInvalidRequest)
+	}
+	if len(request.Ingredients) > maxCatalogLimit {
+		return setRecipeRequest{}, fmt.Errorf("%w: too many ingredients", ErrInvalidRequest)
+	}
+
+	seen := map[string]struct{}{}
+	for index, ingredient := range request.Ingredients {
+		ingredientID, err := requireUUID(ingredient.IngredientID)
+		if err != nil {
+			return setRecipeRequest{}, fmt.Errorf("%w: ingredient_id", ErrInvalidRequest)
+		}
+		if _, ok := seen[ingredientID]; ok {
+			return setRecipeRequest{}, fmt.Errorf("%w: duplicate ingredient_id", ErrInvalidRequest)
+		}
+		seen[ingredientID] = struct{}{}
+
+		quantity, err := normalizeRecipeQuantity(string(ingredient.QtyPerUnit))
+		if err != nil {
+			return setRecipeRequest{}, err
+		}
+		request.Ingredients[index] = recipeIngredientRequest{
+			IngredientID: ingredientID,
+			QtyPerUnit:   recipeQuantity(quantity),
+		}
+	}
+
+	return request, nil
+}
+
+func normalizeRecipeQuantity(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.HasPrefix(value, "-") || strings.HasPrefix(value, "+") {
+		return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+	}
+
+	parts := strings.Split(value, ".")
+	if len(parts) > 2 || parts[0] == "" || len(parts[0]) > 10 {
+		return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+	}
+	for _, char := range parts[0] {
+		if char < '0' || char > '9' {
+			return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+		}
+	}
+	if len(parts) == 2 {
+		if parts[1] == "" || len(parts[1]) > 4 {
+			return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+		}
+		for _, char := range parts[1] {
+			if char < '0' || char > '9' {
+				return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+			}
+		}
+	}
+
+	quantity, err := strconv.ParseFloat(value, 64)
+	if err != nil || quantity <= 0 {
+		return "", fmt.Errorf("%w: qty_per_unit", ErrInvalidRequest)
+	}
+
+	return value, nil
+}
+
+func (q *recipeQuantity) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" || raw == "null" {
+		return fmt.Errorf("qty_per_unit is required")
+	}
+	if strings.HasPrefix(raw, `"`) {
+		var text string
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+		raw = text
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fmt.Errorf("qty_per_unit is required")
+	}
+	*q = recipeQuantity(raw)
+
+	return nil
+}
+
 func queryIngredient(ctx context.Context, tx pgx.Tx, id string) (Ingredient, error) {
 	row := tx.QueryRow(ctx, `
 		SELECT id::text, name, unit, created_at
@@ -968,6 +1224,41 @@ func queryMenuItems(ctx context.Context, tx pgx.Tx, request listMenuItemsRequest
 	return items, nil
 }
 
+func queryRecipeIngredients(ctx context.Context, tx pgx.Tx, menuItemID string) ([]RecipeIngredient, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT r.id::text,
+			r.ingredient_id::text,
+			i.name,
+			i.unit,
+			r.qty_per_unit::text,
+			r.created_at
+		FROM recipes r
+		JOIN ingredients i
+			ON i.org_id = r.org_id
+			AND i.id = r.ingredient_id
+		WHERE r.menu_item_id = $1
+		ORDER BY i.name, r.ingredient_id
+	`, menuItemID)
+	if err != nil {
+		return nil, fmt.Errorf("list recipe ingredients: %w", err)
+	}
+	defer rows.Close()
+
+	ingredients := []RecipeIngredient{}
+	for rows.Next() {
+		ingredient, err := scanRecipeIngredient(rows)
+		if err != nil {
+			return nil, err
+		}
+		ingredients = append(ingredients, ingredient)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list recipe ingredient rows: %w", err)
+	}
+
+	return ingredients, nil
+}
+
 func ensureOutletVisible(ctx context.Context, tx pgx.Tx, outletID string) error {
 	var exists bool
 	if err := tx.QueryRow(ctx, `
@@ -1034,6 +1325,22 @@ func scanIngredient(row scanner) (Ingredient, error) {
 	var ingredient Ingredient
 	if err := row.Scan(&ingredient.ID, &ingredient.Name, &ingredient.Unit, &ingredient.CreatedAt); err != nil {
 		return Ingredient{}, fmt.Errorf("scan ingredient: %w", err)
+	}
+
+	return ingredient, nil
+}
+
+func scanRecipeIngredient(row scanner) (RecipeIngredient, error) {
+	var ingredient RecipeIngredient
+	if err := row.Scan(
+		&ingredient.ID,
+		&ingredient.IngredientID,
+		&ingredient.IngredientName,
+		&ingredient.Unit,
+		&ingredient.QtyPerUnit,
+		&ingredient.CreatedAt,
+	); err != nil {
+		return RecipeIngredient{}, fmt.Errorf("scan recipe ingredient: %w", err)
 	}
 
 	return ingredient, nil
