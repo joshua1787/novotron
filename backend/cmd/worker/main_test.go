@@ -15,6 +15,7 @@ import (
 	"novotron/backend/internal/alerts"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/rules"
+	"novotron/backend/internal/stock"
 )
 
 const (
@@ -53,6 +54,14 @@ func TestDefaultRegistryCanRegisterPrecisionReviewer(t *testing.T) {
 
 	if _, ok := registry[rules.ReviewPrecisionJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", rules.ReviewPrecisionJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterStockVarianceReviewer(t *testing.T) {
+	registry := registerStockVarianceReviewer(defaultRegistry(), stock.NewVarianceReviewer(nil))
+
+	if _, ok := registry[stock.ReviewVarianceJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", stock.ReviewVarianceJobKind)
 	}
 }
 

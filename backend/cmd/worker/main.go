@@ -25,6 +25,7 @@ import (
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/rules"
+	"novotron/backend/internal/stock"
 )
 
 const (
@@ -111,6 +112,21 @@ func registerPrecisionReviewer(registry Registry, reviewer *rules.PrecisionRevie
 	return registry
 }
 
+func registerStockVarianceReviewer(registry Registry, reviewer *stock.VarianceReviewer) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if reviewer == nil {
+		return registry
+	}
+
+	registry[stock.ReviewVarianceJobKind] = func(ctx context.Context, job Job) error {
+		return reviewer.HandleJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -178,6 +194,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
 	registerAlertGenerator(registry, alerts.NewGenerator(appDB, rules.NewEngine(appDB)))
 	registerPrecisionReviewer(registry, rules.NewPrecisionReviewer(appDB))
+	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
 
 	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)

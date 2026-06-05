@@ -378,7 +378,8 @@ func findingToAlert(finding rules.Finding) (Alert, []string, string, error) {
 	}, finding.EvidenceEventIDs, logicalKey, nil
 }
 
-func createDeduped(ctx context.Context, tx pgx.Tx, alert Alert, evidenceEventIDs []string, logicalKey string) (GeneratedAlert, error) {
+// CreateDeduped creates or reuses one alert by its deterministic logical key.
+func CreateDeduped(ctx context.Context, tx pgx.Tx, alert Alert, evidenceEventIDs []string, logicalKey string) (GeneratedAlert, error) {
 	logicalKey = strings.TrimSpace(logicalKey)
 	if logicalKey == "" {
 		return GeneratedAlert{}, fmt.Errorf("alert logical key is required")
@@ -410,6 +411,10 @@ func createDeduped(ctx context.Context, tx pgx.Tx, alert Alert, evidenceEventIDs
 	}
 
 	return GeneratedAlert{AlertID: alertID, LogicalKey: logicalKey, Created: true}, nil
+}
+
+func createDeduped(ctx context.Context, tx pgx.Tx, alert Alert, evidenceEventIDs []string, logicalKey string) (GeneratedAlert, error) {
+	return CreateDeduped(ctx, tx, alert, evidenceEventIDs, logicalKey)
 }
 
 func findingLogicalKey(finding rules.Finding) string {
