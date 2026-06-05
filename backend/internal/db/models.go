@@ -237,6 +237,17 @@ type NotificationDelivery struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type OrgNotificationSetting struct {
+	OrgID                 pgtype.UUID
+	WhatsappEnabled       bool
+	WhatsappTarget        pgtype.Text
+	WhatsappDailyCap      int32
+	WhatsappWindowCap     int32
+	WhatsappWindowSeconds int32
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
 type Organization struct {
 	ID        pgtype.UUID
 	Name      string

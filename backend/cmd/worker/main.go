@@ -263,10 +263,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 }
 
 func newNotificationService(appDB *db.DB, cfg config.Config) *notifications.Service {
-	return notifications.NewService(appDB, notifications.Config{
-		NtfyTopic:     cfg.Notify.NtfyTopic,
-		DigestEmailTo: cfg.Notify.DigestEmailTo,
-	}, map[string]notifications.Channel{
+	channels := map[string]notifications.Channel{
 		notifications.ChannelNtfy: notifications.NtfyChannel{
 			BaseURL: cfg.Notify.NtfyBaseURL,
 			Topic:   cfg.Notify.NtfyTopic,
@@ -276,7 +273,19 @@ func newNotificationService(appDB *db.DB, cfg config.Config) *notifications.Serv
 			Port: cfg.Notify.SMTPPort,
 			From: cfg.Notify.SMTPFrom,
 		},
-	})
+	}
+	if cfg.Notify.WhatsAppEnabled {
+		channels[notifications.ChannelWhatsApp] = notifications.WhatsAppChannel{
+			Endpoint: cfg.Notify.WhatsAppEndpoint,
+			Token:    cfg.Notify.WhatsAppToken,
+		}
+	}
+
+	return notifications.NewService(appDB, notifications.Config{
+		NtfyTopic:       cfg.Notify.NtfyTopic,
+		DigestEmailTo:   cfg.Notify.DigestEmailTo,
+		WhatsAppEnabled: cfg.Notify.WhatsAppEnabled,
+	}, channels)
 }
 
 func newWorker(pool *pgxpool.Pool, registry Registry, logger *slog.Logger) *Worker {

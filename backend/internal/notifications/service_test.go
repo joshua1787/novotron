@@ -159,6 +159,187 @@ func TestServiceEnqueuesDigestAndDeliversEmail(t *testing.T) {
 	assertNotificationDeliverySent(t, ctx, adminConn, fixture.OrgID, deliveryID)
 }
 
+func TestServiceDoesNotEnqueueWhatsAppForNonCriticalAlert(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn := openNotificationsAdmin(t, ctx, adminDSN)
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if !notificationsSchemaReady(t, ctx, adminConn) {
+		t.Skip("notification schema is not migrated")
+	}
+
+	fixture := seedNotificationFixture(t, ctx, adminConn)
+	defer cleanupNotificationFixture(t, ctx, adminConn, fixture.OrgID)
+	upsertWhatsAppSettings(t, ctx, adminConn, fixture.OrgID, true, "+919999999999", 5, 5)
+	nonCriticalAlertID := insertNotificationAlert(t, ctx, adminConn, fixture, "high")
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	service := NewService(appDB, Config{
+		NtfyTopic:       "test-alerts",
+		DigestEmailTo:   "fallback@example.com",
+		WhatsAppEnabled: true,
+	}, map[string]Channel{})
+
+	err = appDB.Tx(db.ContextWithTenant(ctx, fixture.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		return service.EnqueueAlert(txCtx, tx, nonCriticalAlertID)
+	})
+	if err != nil {
+		t.Fatalf("EnqueueAlert: %v", err)
+	}
+
+	assertNoNotificationDelivery(t, ctx, adminConn, fixture.OrgID, ChannelWhatsApp, nonCriticalAlertID)
+}
+
+func TestServiceEnqueuesCriticalWhatsAppWhenEnabledAndOptedIn(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn := openNotificationsAdmin(t, ctx, adminDSN)
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if !notificationsSchemaReady(t, ctx, adminConn) {
+		t.Skip("notification schema is not migrated")
+	}
+
+	fixture := seedNotificationFixture(t, ctx, adminConn)
+	defer cleanupNotificationFixture(t, ctx, adminConn, fixture.OrgID)
+	upsertWhatsAppSettings(t, ctx, adminConn, fixture.OrgID, true, "+919999999999", 5, 5)
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	var sent []Message
+	service := NewService(appDB, Config{
+		NtfyTopic:       "test-alerts",
+		DigestEmailTo:   "fallback@example.com",
+		WhatsAppEnabled: true,
+	}, map[string]Channel{
+		ChannelWhatsApp: ChannelFunc(func(_ context.Context, message Message) error {
+			sent = append(sent, message)
+			return nil
+		}),
+	})
+
+	err = appDB.Tx(db.ContextWithTenant(ctx, fixture.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		return service.EnqueueAlert(txCtx, tx, fixture.AlertID)
+	})
+	if err != nil {
+		t.Fatalf("EnqueueAlert: %v", err)
+	}
+
+	deliveryID := assertNotificationDelivery(t, ctx, adminConn, notificationDeliveryAssert{
+		OrgID:   fixture.OrgID,
+		Channel: ChannelWhatsApp,
+		Kind:    KindAlert,
+		Target:  "+919999999999",
+		Status:  "PENDING",
+	})
+	payload := loadNotificationJobPayload(t, ctx, adminConn, fixture.OrgID, deliveryID)
+	if err := service.HandleDeliveryJob(ctx, payload); err != nil {
+		t.Fatalf("HandleDeliveryJob: %v", err)
+	}
+
+	if len(sent) != 1 {
+		t.Fatalf("sent whatsapp notifications = %d, want 1", len(sent))
+	}
+	if sent[0].Target != "+919999999999" {
+		t.Fatalf("target = %q, want opted-in phone", sent[0].Target)
+	}
+	if !strings.Contains(sent[0].Subject, "Critical Novotron alert") {
+		t.Fatalf("subject = %q, want critical marker", sent[0].Subject)
+	}
+	assertNotificationDeliverySent(t, ctx, adminConn, fixture.OrgID, deliveryID)
+}
+
+func TestServiceCapsWhatsAppPerOrg(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn := openNotificationsAdmin(t, ctx, adminDSN)
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+	if !notificationsSchemaReady(t, ctx, adminConn) {
+		t.Skip("notification schema is not migrated")
+	}
+
+	fixture := seedNotificationFixture(t, ctx, adminConn)
+	defer cleanupNotificationFixture(t, ctx, adminConn, fixture.OrgID)
+	upsertWhatsAppSettings(t, ctx, adminConn, fixture.OrgID, true, "+919999999999", 1, 1)
+	secondAlertID := insertNotificationAlert(t, ctx, adminConn, fixture, "critical")
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	service := NewService(appDB, Config{
+		NtfyTopic:       "test-alerts",
+		DigestEmailTo:   "fallback@example.com",
+		WhatsAppEnabled: true,
+	}, map[string]Channel{})
+
+	for _, alertID := range []string{fixture.AlertID, secondAlertID} {
+		err = appDB.Tx(db.ContextWithTenant(ctx, fixture.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+			return service.EnqueueAlert(txCtx, tx, alertID)
+		})
+		if err != nil {
+			t.Fatalf("EnqueueAlert %s: %v", alertID, err)
+		}
+	}
+
+	if count := countNotificationDeliveries(t, ctx, adminConn, fixture.OrgID, ChannelWhatsApp); count != 1 {
+		t.Fatalf("whatsapp deliveries = %d, want capped at 1", count)
+	}
+	assertNoNotificationDelivery(t, ctx, adminConn, fixture.OrgID, ChannelWhatsApp, secondAlertID)
+}
+
 type notificationFixture struct {
 	OrgID    string
 	OutletID string
@@ -197,6 +378,7 @@ func notificationsSchemaReady(t *testing.T, ctx context.Context, conn *sql.DB) b
 	var migrated bool
 	if err := conn.QueryRowContext(ctx, `
 		SELECT to_regclass('public.notification_deliveries') IS NOT NULL
+			AND to_regclass('public.org_notification_settings') IS NOT NULL
 			AND to_regclass('public.jobs') IS NOT NULL
 			AND to_regclass('public.alerts') IS NOT NULL
 			AND to_regclass('public.daily_digests') IS NOT NULL
@@ -282,6 +464,61 @@ func seedNotificationFixture(t *testing.T, ctx context.Context, conn *sql.DB) no
 	return fixture
 }
 
+func insertNotificationAlert(t *testing.T, ctx context.Context, conn *sql.DB, fixture notificationFixture, severity string) string {
+	t.Helper()
+
+	var alertID string
+	if err := conn.QueryRowContext(ctx, `
+		INSERT INTO alerts (
+			org_id,
+			outlet_id,
+			rule_key,
+			severity,
+			staff_id,
+			summary_text,
+			evidence
+		)
+		VALUES (
+			$1,
+			$2,
+			'post_payment_edit',
+			$4,
+			$3,
+			'Post-payment edit detected',
+			'{"value_at_risk_minor":123400}'::jsonb
+		)
+		RETURNING id::text
+	`, fixture.OrgID, fixture.OutletID, fixture.StaffID, severity).Scan(&alertID); err != nil {
+		t.Fatalf("insert notification alert: %v", err)
+	}
+
+	return alertID
+}
+
+func upsertWhatsAppSettings(t *testing.T, ctx context.Context, conn *sql.DB, orgID string, enabled bool, target string, dailyCap int, windowCap int) {
+	t.Helper()
+
+	execNotificationSQL(t, ctx, conn, `
+		INSERT INTO org_notification_settings (
+			org_id,
+			whatsapp_enabled,
+			whatsapp_target,
+			whatsapp_daily_cap,
+			whatsapp_window_cap,
+			whatsapp_window_seconds
+		)
+		VALUES ($1, $2, $3, $4, $5, 3600)
+		ON CONFLICT (org_id)
+		DO UPDATE SET
+			whatsapp_enabled = EXCLUDED.whatsapp_enabled,
+			whatsapp_target = EXCLUDED.whatsapp_target,
+			whatsapp_daily_cap = EXCLUDED.whatsapp_daily_cap,
+			whatsapp_window_cap = EXCLUDED.whatsapp_window_cap,
+			whatsapp_window_seconds = EXCLUDED.whatsapp_window_seconds,
+			updated_at = now()
+	`, orgID, enabled, target, dailyCap, windowCap)
+}
+
 func assertNotificationDelivery(t *testing.T, ctx context.Context, conn *sql.DB, want notificationDeliveryAssert) string {
 	t.Helper()
 
@@ -354,12 +591,47 @@ func assertNotificationDeliverySent(t *testing.T, ctx context.Context, conn *sql
 	}
 }
 
+func assertNoNotificationDelivery(t *testing.T, ctx context.Context, conn *sql.DB, orgID string, channel string, alertID string) {
+	t.Helper()
+
+	var count int
+	if err := conn.QueryRowContext(ctx, `
+		SELECT count(*)::int
+		FROM notification_deliveries
+		WHERE org_id = $1
+		  AND channel = $2
+		  AND source_alert_id = $3
+	`, orgID, channel, alertID).Scan(&count); err != nil {
+		t.Fatalf("count notification delivery: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("%s deliveries for alert %s = %d, want 0", channel, alertID, count)
+	}
+}
+
+func countNotificationDeliveries(t *testing.T, ctx context.Context, conn *sql.DB, orgID string, channel string) int {
+	t.Helper()
+
+	var count int
+	if err := conn.QueryRowContext(ctx, `
+		SELECT count(*)::int
+		FROM notification_deliveries
+		WHERE org_id = $1
+		  AND channel = $2
+	`, orgID, channel).Scan(&count); err != nil {
+		t.Fatalf("count notification deliveries: %v", err)
+	}
+
+	return count
+}
+
 func cleanupNotificationFixture(t *testing.T, ctx context.Context, conn *sql.DB, orgID string) {
 	t.Helper()
 
 	for _, query := range []string{
 		`DELETE FROM jobs WHERE org_id = $1`,
 		`DELETE FROM notification_deliveries WHERE org_id = $1`,
+		`DELETE FROM org_notification_settings WHERE org_id = $1`,
 		`DELETE FROM daily_digests WHERE org_id = $1`,
 		`DELETE FROM alerts WHERE org_id = $1`,
 		`DELETE FROM users WHERE org_id = $1`,

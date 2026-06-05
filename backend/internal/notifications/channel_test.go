@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,6 +62,78 @@ func TestNtfyChannelReturnsServerError(t *testing.T) {
 		t.Fatal("Send accepted failed ntfy response")
 	}
 	if !strings.Contains(err.Error(), "502") {
+		t.Fatalf("error = %q, want status code", err)
+	}
+}
+
+func TestWhatsAppChannelSendsProviderPayload(t *testing.T) {
+	var gotAuthorization string
+	var gotContentType string
+	var gotPayload map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Fatalf("method = %s, want POST", r.Method)
+		}
+		gotAuthorization = r.Header.Get("Authorization")
+		gotContentType = r.Header.Get("Content-Type")
+		if err := json.NewDecoder(r.Body).Decode(&gotPayload); err != nil {
+			t.Fatalf("decode provider payload: %v", err)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	channel := WhatsAppChannel{Endpoint: server.URL, Token: "provider-token", HTTPClient: server.Client()}
+	err := channel.Send(context.Background(), Message{
+		Target:  "+919999999999",
+		Subject: "Critical Novotron alert",
+		Body:    "Post-payment edit detected",
+		Payload: map[string]any{"alert_id": "alert-123", "severity": "critical"},
+	})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if gotAuthorization != "Bearer provider-token" {
+		t.Fatalf("Authorization = %q, want bearer token", gotAuthorization)
+	}
+	if gotContentType != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", gotContentType)
+	}
+	if gotPayload["to"] != "+919999999999" {
+		t.Fatalf("to = %#v, want opted-in target", gotPayload["to"])
+	}
+	if gotPayload["type"] != "text" {
+		t.Fatalf("type = %#v, want text", gotPayload["type"])
+	}
+	if gotPayload["subject"] != "Critical Novotron alert" {
+		t.Fatalf("subject = %#v, want alert subject", gotPayload["subject"])
+	}
+	text, ok := gotPayload["text"].(map[string]any)
+	if !ok || text["body"] != "Post-payment edit detected" {
+		t.Fatalf("text payload = %#v, want body", gotPayload["text"])
+	}
+	metadata, ok := gotPayload["metadata"].(map[string]any)
+	if !ok || metadata["severity"] != "critical" {
+		t.Fatalf("metadata = %#v, want alert metadata", gotPayload["metadata"])
+	}
+}
+
+func TestWhatsAppChannelReturnsProviderError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "daily limit exceeded", http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	channel := WhatsAppChannel{Endpoint: server.URL, Token: "provider-token", HTTPClient: server.Client()}
+	err := channel.Send(context.Background(), Message{
+		Target:  "+919999999999",
+		Subject: "Critical Novotron alert",
+		Body:    "body",
+	})
+	if err == nil {
+		t.Fatal("Send accepted failed WhatsApp provider response")
+	}
+	if !strings.Contains(err.Error(), "429") {
 		t.Fatalf("error = %q, want status code", err)
 	}
 }

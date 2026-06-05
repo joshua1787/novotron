@@ -56,6 +56,12 @@ WHATSAPP_ENDPOINT ?= $(shell sed -n 's/^WHATSAPP_ENDPOINT=//p' $(ENV_FILE))
 export WHATSAPP_ENDPOINT
 WHATSAPP_TOKEN ?= $(shell sed -n 's/^WHATSAPP_TOKEN=//p' $(ENV_FILE))
 export WHATSAPP_TOKEN
+WHATSAPP_DAILY_CAP ?= $(shell sed -n 's/^WHATSAPP_DAILY_CAP=//p' $(ENV_FILE))
+export WHATSAPP_DAILY_CAP
+WHATSAPP_WINDOW_CAP ?= $(shell sed -n 's/^WHATSAPP_WINDOW_CAP=//p' $(ENV_FILE))
+export WHATSAPP_WINDOW_CAP
+WHATSAPP_WINDOW_SECONDS ?= $(shell sed -n 's/^WHATSAPP_WINDOW_SECONDS=//p' $(ENV_FILE))
+export WHATSAPP_WINDOW_SECONDS
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose

@@ -4,6 +4,7 @@ package notifications
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,8 +16,9 @@ import (
 )
 
 const (
-	ChannelNtfy  = "NTFY"
-	ChannelEmail = "EMAIL"
+	ChannelNtfy     = "NTFY"
+	ChannelEmail    = "EMAIL"
+	ChannelWhatsApp = "WHATSAPP"
 
 	KindAlert  = "ALERT"
 	KindDigest = "DIGEST"
@@ -47,6 +49,71 @@ func (fn ChannelFunc) Send(ctx context.Context, message Message) error {
 		return fmt.Errorf("notification channel is not configured")
 	}
 	return fn(ctx, message)
+}
+
+// WhatsAppChannel sends critical alerts through a WhatsApp Business API provider.
+type WhatsAppChannel struct {
+	Endpoint   string
+	Token      string
+	HTTPClient *http.Client
+}
+
+// Send emits a provider-neutral WhatsApp text payload. Tests use a stub server.
+func (c WhatsAppChannel) Send(ctx context.Context, message Message) error {
+	endpoint := strings.TrimSpace(c.Endpoint)
+	if endpoint == "" {
+		return fmt.Errorf("whatsapp endpoint is required")
+	}
+	token := strings.TrimSpace(c.Token)
+	if token == "" {
+		return fmt.Errorf("whatsapp token is required")
+	}
+	target := strings.TrimSpace(message.Target)
+	if target == "" {
+		return fmt.Errorf("whatsapp target is required")
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"to":       target,
+		"type":     "text",
+		"subject":  message.Subject,
+		"text":     map[string]string{"body": message.Body},
+		"metadata": message.Payload,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal whatsapp payload: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build whatsapp request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	for key, value := range message.Headers {
+		if strings.TrimSpace(key) != "" && strings.TrimSpace(value) != "" {
+			req.Header.Set(key, value)
+		}
+	}
+
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("send whatsapp message: %w", err)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		limited, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("whatsapp provider returned %s: %s", resp.Status, strings.TrimSpace(string(limited)))
+	}
+
+	return nil
 }
 
 // NtfyChannel publishes messages to a self-hosted ntfy topic.

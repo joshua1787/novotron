@@ -4,23 +4,27 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
 const (
-	defaultEnvironment     = "development"
-	defaultHTTPAddr        = ":8090"
-	defaultLogLevel        = "info"
-	defaultAIProvider      = "fake"
-	defaultAIModel         = "claude-3-5-haiku-latest"
-	defaultMinIORegion     = "us-east-1"
-	defaultNtfyBaseURL     = "http://localhost:8092"
-	defaultNtfyTopic       = "novotron-dev-alerts"
-	defaultSMTPHost        = "localhost"
-	defaultSMTPPort        = "1025"
-	defaultSMTPFrom        = "alerts@novotron.local"
-	defaultDigestEmailTo   = "owner@novotron.local"
-	defaultWhatsAppEnabled = "false"
+	defaultEnvironment           = "development"
+	defaultHTTPAddr              = ":8090"
+	defaultLogLevel              = "info"
+	defaultAIProvider            = "fake"
+	defaultAIModel               = "claude-3-5-haiku-latest"
+	defaultMinIORegion           = "us-east-1"
+	defaultNtfyBaseURL           = "http://localhost:8092"
+	defaultNtfyTopic             = "novotron-dev-alerts"
+	defaultSMTPHost              = "localhost"
+	defaultSMTPPort              = "1025"
+	defaultSMTPFrom              = "alerts@novotron.local"
+	defaultDigestEmailTo         = "owner@novotron.local"
+	defaultWhatsAppEnabled       = "false"
+	defaultWhatsAppDailyCap      = 20
+	defaultWhatsAppWindowCap     = 5
+	defaultWhatsAppWindowSeconds = 3600
 )
 
 // Config is the typed runtime configuration shared by backend processes.
@@ -70,15 +74,18 @@ type AIConfig struct {
 
 // NotifyConfig contains free-first notification channel settings.
 type NotifyConfig struct {
-	NtfyBaseURL      string
-	NtfyTopic        string
-	SMTPHost         string
-	SMTPPort         string
-	SMTPFrom         string
-	DigestEmailTo    string
-	WhatsAppEnabled  bool
-	WhatsAppEndpoint string
-	WhatsAppToken    string
+	NtfyBaseURL           string
+	NtfyTopic             string
+	SMTPHost              string
+	SMTPPort              string
+	SMTPFrom              string
+	DigestEmailTo         string
+	WhatsAppEnabled       bool
+	WhatsAppEndpoint      string
+	WhatsAppToken         string
+	WhatsAppDailyCap      int
+	WhatsAppWindowCap     int
+	WhatsAppWindowSeconds int
 }
 
 // LogConfig contains structured logging settings.
@@ -120,15 +127,18 @@ func load(lookup lookupFunc) (Config, error) {
 			AnthropicAPIKey: requiredString(lookup, "ANTHROPIC_API_KEY"),
 		},
 		Notify: NotifyConfig{
-			NtfyBaseURL:      optionalString(lookup, "NTFY_BASE_URL", defaultNtfyBaseURL),
-			NtfyTopic:        optionalString(lookup, "NTFY_TOPIC", defaultNtfyTopic),
-			SMTPHost:         optionalString(lookup, "SMTP_HOST", defaultSMTPHost),
-			SMTPPort:         optionalString(lookup, "SMTP_PORT", defaultSMTPPort),
-			SMTPFrom:         optionalString(lookup, "SMTP_FROM", defaultSMTPFrom),
-			DigestEmailTo:    optionalString(lookup, "DIGEST_EMAIL_TO", defaultDigestEmailTo),
-			WhatsAppEnabled:  optionalBool(lookup, "WHATSAPP_ENABLED", defaultWhatsAppEnabled),
-			WhatsAppEndpoint: optionalString(lookup, "WHATSAPP_ENDPOINT", ""),
-			WhatsAppToken:    requiredString(lookup, "WHATSAPP_TOKEN"),
+			NtfyBaseURL:           optionalString(lookup, "NTFY_BASE_URL", defaultNtfyBaseURL),
+			NtfyTopic:             optionalString(lookup, "NTFY_TOPIC", defaultNtfyTopic),
+			SMTPHost:              optionalString(lookup, "SMTP_HOST", defaultSMTPHost),
+			SMTPPort:              optionalString(lookup, "SMTP_PORT", defaultSMTPPort),
+			SMTPFrom:              optionalString(lookup, "SMTP_FROM", defaultSMTPFrom),
+			DigestEmailTo:         optionalString(lookup, "DIGEST_EMAIL_TO", defaultDigestEmailTo),
+			WhatsAppEnabled:       optionalBool(lookup, "WHATSAPP_ENABLED", defaultWhatsAppEnabled),
+			WhatsAppEndpoint:      optionalString(lookup, "WHATSAPP_ENDPOINT", ""),
+			WhatsAppToken:         requiredString(lookup, "WHATSAPP_TOKEN"),
+			WhatsAppDailyCap:      optionalInt(lookup, "WHATSAPP_DAILY_CAP", defaultWhatsAppDailyCap),
+			WhatsAppWindowCap:     optionalInt(lookup, "WHATSAPP_WINDOW_CAP", defaultWhatsAppWindowCap),
+			WhatsAppWindowSeconds: optionalInt(lookup, "WHATSAPP_WINDOW_SECONDS", defaultWhatsAppWindowSeconds),
 		},
 		Log: LogConfig{
 			Level: optionalString(lookup, "LOG_LEVEL", defaultLogLevel),
@@ -209,6 +219,15 @@ func validate(cfg Config) error {
 			return fmt.Errorf("config validation failed: WHATSAPP_TOKEN is required when WHATSAPP_ENABLED=true")
 		}
 	}
+	if cfg.Notify.WhatsAppDailyCap <= 0 {
+		return fmt.Errorf("config validation failed: WHATSAPP_DAILY_CAP must be greater than zero")
+	}
+	if cfg.Notify.WhatsAppWindowCap <= 0 {
+		return fmt.Errorf("config validation failed: WHATSAPP_WINDOW_CAP must be greater than zero")
+	}
+	if cfg.Notify.WhatsAppWindowSeconds <= 0 {
+		return fmt.Errorf("config validation failed: WHATSAPP_WINDOW_SECONDS must be greater than zero")
+	}
 	switch cfg.AI.Provider {
 	case "fake":
 	case "anthropic":
@@ -253,4 +272,20 @@ func optionalBool(lookup lookupFunc, name, fallback string) bool {
 	default:
 		return false
 	}
+}
+
+func optionalInt(lookup lookupFunc, name string, fallback int) int {
+	value, ok := lookup(name)
+	if !ok {
+		return fallback
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0
+	}
+	return parsed
 }

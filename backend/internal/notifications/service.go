@@ -14,8 +14,9 @@ import (
 
 // Config controls enqueue-time routing decisions.
 type Config struct {
-	NtfyTopic     string
-	DigestEmailTo string
+	NtfyTopic       string
+	DigestEmailTo   string
+	WhatsAppEnabled bool
 }
 
 // Service enqueues and delivers durable notification rows.
@@ -103,7 +104,34 @@ func (s *Service) EnqueueAlert(ctx context.Context, tx pgx.Tx, alertID string) e
 		return err
 	}
 	if inserted {
-		return enqueueDeliveryJob(ctx, tx, alert.OrgID, deliveryID)
+		if err := enqueueDeliveryJob(ctx, tx, alert.OrgID, deliveryID); err != nil {
+			return err
+		}
+	}
+
+	target, ok, err := s.whatsAppRoute(ctx, tx, alert)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+
+	whatsAppID, inserted, err := s.upsertDelivery(ctx, tx, deliveryUpsert{
+		OrgID:         alert.OrgID,
+		Channel:       ChannelWhatsApp,
+		Kind:          KindAlert,
+		Target:        target,
+		Subject:       "Critical Novotron alert: " + subject,
+		Body:          body,
+		Payload:       payload,
+		SourceAlertID: alert.AlertID,
+	})
+	if err != nil {
+		return err
+	}
+	if inserted {
+		return enqueueDeliveryJob(ctx, tx, alert.OrgID, whatsAppID)
 	}
 	return nil
 }
@@ -254,6 +282,67 @@ func (s *Service) digestTarget(ctx context.Context, tx pgx.Tx) (string, error) {
 	return strings.TrimSpace(s.config.DigestEmailTo), nil
 }
 
+func (s *Service) whatsAppRoute(ctx context.Context, tx pgx.Tx, alert alertDeliverySource) (string, bool, error) {
+	if !s.config.WhatsAppEnabled {
+		return "", false, nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(alert.Severity), "critical") {
+		return "", false, nil
+	}
+
+	var settings whatsAppSettings
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			ons.whatsapp_enabled,
+			COALESCE(ons.whatsapp_target, ''),
+			ons.whatsapp_daily_cap,
+			ons.whatsapp_window_cap,
+			ons.whatsapp_window_seconds,
+			(
+				SELECT count(*)::int
+				FROM notification_deliveries nd
+				WHERE nd.org_id = ons.org_id
+				  AND nd.channel = $2
+				  AND nd.created_at >= date_trunc('day', now())
+			) AS daily_count,
+			(
+				SELECT count(*)::int
+				FROM notification_deliveries nd
+				WHERE nd.org_id = ons.org_id
+				  AND nd.channel = $2
+				  AND nd.created_at >= now() - (ons.whatsapp_window_seconds * interval '1 second')
+			) AS window_count
+		FROM org_notification_settings ons
+		WHERE ons.org_id = $1::uuid
+	`, alert.OrgID, ChannelWhatsApp).Scan(
+		&settings.Enabled,
+		&settings.Target,
+		&settings.DailyCap,
+		&settings.WindowCap,
+		&settings.WindowSeconds,
+		&settings.DailyCount,
+		&settings.WindowCount,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("load whatsapp notification settings: %w", err)
+	}
+
+	if !settings.Enabled {
+		return "", false, nil
+	}
+	target := strings.TrimSpace(settings.Target)
+	if target == "" {
+		return "", false, fmt.Errorf("whatsapp target is required when org is opted in")
+	}
+	if settings.DailyCount >= settings.DailyCap || settings.WindowCount >= settings.WindowCap {
+		return "", false, nil
+	}
+
+	return target, true, nil
+}
+
 func (s *Service) upsertDelivery(ctx context.Context, tx pgx.Tx, input deliveryUpsert) (string, bool, error) {
 	payload, err := json.Marshal(input.Payload)
 	if err != nil {
@@ -395,6 +484,16 @@ type digestDeliverySource struct {
 	OutletName   string
 	BusinessDate string
 	Digest       map[string]any
+}
+
+type whatsAppSettings struct {
+	Enabled       bool
+	Target        string
+	DailyCap      int
+	WindowCap     int
+	WindowSeconds int
+	DailyCount    int
+	WindowCount   int
 }
 
 type deliveryUpsert struct {

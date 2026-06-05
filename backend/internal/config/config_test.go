@@ -136,6 +136,15 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	if cfg.Notify.WhatsAppEnabled {
 		t.Fatal("Notify.WhatsAppEnabled defaulted to true")
 	}
+	if cfg.Notify.WhatsAppDailyCap != defaultWhatsAppDailyCap {
+		t.Fatalf("Notify.WhatsAppDailyCap = %d, want %d", cfg.Notify.WhatsAppDailyCap, defaultWhatsAppDailyCap)
+	}
+	if cfg.Notify.WhatsAppWindowCap != defaultWhatsAppWindowCap {
+		t.Fatalf("Notify.WhatsAppWindowCap = %d, want %d", cfg.Notify.WhatsAppWindowCap, defaultWhatsAppWindowCap)
+	}
+	if cfg.Notify.WhatsAppWindowSeconds != defaultWhatsAppWindowSeconds {
+		t.Fatalf("Notify.WhatsAppWindowSeconds = %d, want %d", cfg.Notify.WhatsAppWindowSeconds, defaultWhatsAppWindowSeconds)
+	}
 }
 
 func TestLoadAnthropicProviderRequiresAPIKey(t *testing.T) {
@@ -212,6 +221,67 @@ func TestLoadWhatsAppProviderRequiresPaidChannelConfigWhenEnabled(t *testing.T) 
 	}
 	if !strings.Contains(err.Error(), "WHATSAPP_ENDPOINT") {
 		t.Fatalf("error = %q, want WHATSAPP_ENDPOINT", err)
+	}
+}
+
+func TestLoadWhatsAppProviderPopulatesCapConfig(t *testing.T) {
+	cfg, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":            "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":        "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL":     "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":          "http://localhost:9000",
+		"MINIO_BUCKET":            "novotron-test",
+		"MINIO_ACCESS_KEY":        "novotron",
+		"MINIO_SECRET_KEY":        "change-me-dev-minio",
+		"JWT_SECRET":              "test-secret-with-enough-entropy-for-local-use",
+		"WHATSAPP_ENABLED":        "true",
+		"WHATSAPP_ENDPOINT":       "https://whatsapp.example.test/send",
+		"WHATSAPP_TOKEN":          "test-token",
+		"WHATSAPP_DAILY_CAP":      "9",
+		"WHATSAPP_WINDOW_CAP":     "3",
+		"WHATSAPP_WINDOW_SECONDS": "600",
+	}))
+	if err != nil {
+		t.Fatalf("load whatsapp env: %v", err)
+	}
+
+	if !cfg.Notify.WhatsAppEnabled {
+		t.Fatal("Notify.WhatsAppEnabled = false, want true")
+	}
+	if cfg.Notify.WhatsAppEndpoint != "https://whatsapp.example.test/send" {
+		t.Fatalf("Notify.WhatsAppEndpoint = %q, want provider endpoint", cfg.Notify.WhatsAppEndpoint)
+	}
+	if cfg.Notify.WhatsAppToken != "test-token" {
+		t.Fatal("Notify.WhatsAppToken was not populated")
+	}
+	if cfg.Notify.WhatsAppDailyCap != 9 {
+		t.Fatalf("Notify.WhatsAppDailyCap = %d, want 9", cfg.Notify.WhatsAppDailyCap)
+	}
+	if cfg.Notify.WhatsAppWindowCap != 3 {
+		t.Fatalf("Notify.WhatsAppWindowCap = %d, want 3", cfg.Notify.WhatsAppWindowCap)
+	}
+	if cfg.Notify.WhatsAppWindowSeconds != 600 {
+		t.Fatalf("Notify.WhatsAppWindowSeconds = %d, want 600", cfg.Notify.WhatsAppWindowSeconds)
+	}
+}
+
+func TestLoadWhatsAppProviderRejectsInvalidCaps(t *testing.T) {
+	_, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
+		"WHATSAPP_DAILY_CAP":  "0",
+	}))
+	if err == nil {
+		t.Fatal("load accepted invalid WhatsApp cap")
+	}
+	if !strings.Contains(err.Error(), "WHATSAPP_DAILY_CAP") {
+		t.Fatalf("error = %q, want WHATSAPP_DAILY_CAP", err)
 	}
 }
 
