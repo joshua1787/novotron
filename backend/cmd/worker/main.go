@@ -23,6 +23,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/rules"
 )
 
 const (
@@ -59,6 +60,21 @@ func defaultRegistry(projectors ...*billing.Projector) Registry {
 			return projector.ProjectOutboxEvent(ctx, job.Payload)
 		}
 		break
+	}
+
+	return registry
+}
+
+func registerBaselineComputer(registry Registry, computer *rules.BaselineComputer) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if computer == nil {
+		return registry
+	}
+
+	registry[rules.ComputeBaselinesJobKind] = func(ctx context.Context, job Job) error {
+		return computer.HandleJob(ctx, job.Payload)
 	}
 
 	return registry
@@ -127,7 +143,10 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	defer appDB.Close()
 
-	worker := newWorker(pool, defaultRegistry(billing.NewProjector(appDB)), logger)
+	registry := defaultRegistry(billing.NewProjector(appDB))
+	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
+
+	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
 	return worker.Run(ctx)
 }

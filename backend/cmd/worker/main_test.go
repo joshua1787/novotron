@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/rules"
 )
 
 const (
@@ -27,6 +28,14 @@ func TestNewWorkerPoolRequiresWorkerRole(t *testing.T) {
 	_, err := newWorkerPool(ctx, "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable")
 	if err == nil {
 		t.Fatal("newWorkerPool accepted a non-worker database role")
+	}
+}
+
+func TestDefaultRegistryCanRegisterBaselineComputer(t *testing.T) {
+	registry := registerBaselineComputer(defaultRegistry(), rules.NewBaselineComputer(nil))
+
+	if _, ok := registry[rules.ComputeBaselinesJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", rules.ComputeBaselinesJobKind)
 	}
 }
 
