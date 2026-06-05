@@ -1,0 +1,133 @@
+package auth
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+)
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type tokenRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
+type tokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+}
+
+// HandleLogin processes POST /v1/auth/login.
+func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	var request loginRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	pair, err := s.Login(r.Context(), request.Email, request.Password)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeTokenPair(w, http.StatusOK, pair)
+}
+
+// HandleRefresh processes POST /v1/auth/refresh.
+func (s *Service) HandleRefresh(w http.ResponseWriter, r *http.Request) {
+	refreshToken, ok := refreshTokenFromRequest(w, r)
+	if !ok {
+		return
+	}
+
+	pair, err := s.Refresh(r.Context(), refreshToken)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	writeTokenPair(w, http.StatusOK, pair)
+}
+
+// HandleLogout processes POST /v1/auth/logout.
+func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	refreshToken, ok := refreshTokenFromRequest(w, r)
+	if !ok {
+		return
+	}
+
+	if err := s.Logout(r.Context(), refreshToken); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func refreshTokenFromRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var request tokenRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return "", false
+	}
+
+	refreshToken := strings.TrimSpace(request.RefreshToken)
+	if refreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token is required")
+		return "", false
+	}
+
+	return refreshToken, true
+}
+
+func decodeJSON(r *http.Request, target any) error {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func writeTokenPair(w http.ResponseWriter, status int, pair TokenPair) {
+	writeJSON(w, status, tokenResponse{
+		AccessToken:  pair.AccessToken,
+		RefreshToken: pair.RefreshToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    pair.ExpiresIn,
+	})
+}
+
+func writeAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidCredentials), errors.Is(err, ErrInvalidRefreshToken):
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	case errors.Is(err, ErrLoginRateLimited):
+		writeError(w, http.StatusTooManyRequests, "too many login attempts")
+	case errors.Is(err, ErrLoginLocked):
+		writeError(w, http.StatusLocked, "login temporarily locked")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(payload); err != nil {
+		slog.Default().Error("write auth json response", "error", err)
+	}
+}

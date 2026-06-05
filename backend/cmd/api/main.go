@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"novotron/backend/internal/auth"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
@@ -66,6 +67,12 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	defer database.Close()
 
+	tokenService, err := auth.NewTokenService(cfg.Auth.JWTSecret)
+	if err != nil {
+		return err
+	}
+	authService := auth.NewService(database, tokenService)
+
 	server := &http.Server{
 		Addr: cfg.HTTP.Addr,
 		Handler: newRouter(logger, serviceReadiness{
@@ -76,7 +83,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}),
+		}, authService),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -107,7 +114,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, authService *auth.Service) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -132,6 +139,13 @@ func newRouter(logger *slog.Logger, readiness readinessChecker) http.Handler {
 
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	if authService != nil {
+		router.Route("/v1/auth", func(r chi.Router) {
+			r.Post("/login", authService.HandleLogin)
+			r.Post("/refresh", authService.HandleRefresh)
+			r.Post("/logout", authService.HandleLogout)
+		})
+	}
 
 	return router
 }

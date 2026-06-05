@@ -31,6 +31,25 @@ type AlertEvidenceEvent struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AuthLoginBucket struct {
+	IdentifierHash string
+	Tokens         int32
+	LastRefillAt   pgtype.Timestamptz
+	FailedAttempts int32
+	LockedUntil    pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type AuthRefreshToken struct {
+	ID        string
+	OrgID     pgtype.UUID
+	UserID    pgtype.UUID
+	Role      string
+	ExpiresAt pgtype.Timestamptz
+	RevokedAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type Baseline struct {
 	ID         pgtype.UUID
 	OrgID      pgtype.UUID

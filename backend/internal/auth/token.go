@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -94,6 +96,10 @@ func (s *TokenService) issue(principal Principal, kind TokenKind, ttl time.Durat
 	if ttl <= 0 {
 		return "", fmt.Errorf("token TTL must be positive")
 	}
+	tokenID, err := newTokenID()
+	if err != nil {
+		return "", err
+	}
 
 	now := s.currentTime()
 	claims := Claims{
@@ -107,6 +113,7 @@ func (s *TokenService) issue(principal Principal, kind TokenKind, ttl time.Durat
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			NotBefore: jwt.NewNumericDate(now),
 			IssuedAt:  jwt.NewNumericDate(now),
+			ID:        tokenID,
 		},
 	}
 
@@ -117,6 +124,15 @@ func (s *TokenService) issue(principal Principal, kind TokenKind, ttl time.Durat
 	}
 
 	return signed, nil
+}
+
+func newTokenID() (string, error) {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", fmt.Errorf("generate token ID: %w", err)
+	}
+
+	return base64.RawURLEncoding.EncodeToString(bytes), nil
 }
 
 func (s *TokenService) parse(tokenString string, expectedKind TokenKind) (*Claims, error) {
