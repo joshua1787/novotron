@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"novotron/backend/internal/alerts"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/rules"
 )
@@ -36,6 +37,14 @@ func TestDefaultRegistryCanRegisterBaselineComputer(t *testing.T) {
 
 	if _, ok := registry[rules.ComputeBaselinesJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", rules.ComputeBaselinesJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterAlertGenerator(t *testing.T) {
+	registry := registerAlertGenerator(defaultRegistry(), alerts.NewGenerator(nil, nil))
+
+	if _, ok := registry[alerts.GenerateAlertsJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", alerts.GenerateAlertsJobKind)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"novotron/backend/internal/alerts"
 	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
@@ -75,6 +76,21 @@ func registerBaselineComputer(registry Registry, computer *rules.BaselineCompute
 
 	registry[rules.ComputeBaselinesJobKind] = func(ctx context.Context, job Job) error {
 		return computer.HandleJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
+func registerAlertGenerator(registry Registry, generator *alerts.Generator) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if generator == nil {
+		return registry
+	}
+
+	registry[alerts.GenerateAlertsJobKind] = func(ctx context.Context, job Job) error {
+		return generator.HandleJob(ctx, job.Payload)
 	}
 
 	return registry
@@ -145,6 +161,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 
 	registry := defaultRegistry(billing.NewProjector(appDB))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
+	registerAlertGenerator(registry, alerts.NewGenerator(appDB, rules.NewEngine(appDB)))
 
 	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
