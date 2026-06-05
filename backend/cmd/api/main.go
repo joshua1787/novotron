@@ -159,6 +159,15 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			})
 		})
 		router.Route("/v1/staff", func(r chi.Router) {
+			r.Group(func(r chi.Router) {
+				r.Use(auth.AuthMiddleware(tokenService))
+				r.Use(auth.RequireOwner)
+				r.Post("/", authService.HandleCreateStaff)
+				r.Get("/{id}", authService.HandleGetStaff)
+				r.Post("/{id}/deactivate", authService.HandleDeactivateStaff)
+				r.Post("/{id}/reactivate", authService.HandleReactivateStaff)
+				r.Post("/{id}/transfer", authService.HandleTransferStaff)
+			})
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
 		})
 	}
