@@ -21,6 +21,12 @@ const (
 	rlsMismatchedBill = "76000000-0000-0000-0000-000000000003"
 )
 
+const (
+	stockRLSOrgA                 = "16000000-0000-0000-0000-000000000001"
+	stockRLSOrgB                 = "16000000-0000-0000-0000-000000000002"
+	stockRLSMismatchedIngredient = "86000000-0000-0000-0000-000000000003"
+)
+
 func TestTenantRLSPolicies(t *testing.T) {
 	adminDSN := os.Getenv("DATABASE_URL")
 	if adminDSN == "" {
@@ -88,6 +94,73 @@ func TestTenantRLSPolicies(t *testing.T) {
 	setCurrentOrg(t, ctx, appTx, rlsOrgA)
 	assertBillVisibilityScopedToOrg(t, ctx, appTx)
 	assertMismatchedOrgInsertRejected(t, ctx, appTx)
+}
+
+func TestStockTenantRLSPolicies(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	adminConn, err := sql.Open("pgx", adminDSN)
+	if err != nil {
+		t.Fatalf("open admin database: %v", err)
+	}
+	defer func() {
+		if err := adminConn.Close(); err != nil {
+			t.Fatalf("close admin database: %v", err)
+		}
+	}()
+
+	if err := adminConn.PingContext(ctx); err != nil {
+		t.Skipf("admin database unavailable: %v", err)
+	}
+
+	var migrated bool
+	if err := adminConn.QueryRowContext(ctx, `
+		SELECT to_regclass('public.stock_events') IS NOT NULL
+			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_app')
+	`).Scan(&migrated); err != nil {
+		t.Fatalf("check stock RLS migration state: %v", err)
+	}
+	if !migrated {
+		t.Skip("stock RLS migration is not applied")
+	}
+
+	cleanupStockRLSFixtures(t, ctx, adminConn)
+	defer cleanupStockRLSFixtures(t, ctx, adminConn)
+	seedStockRLSFixtures(t, ctx, adminConn)
+
+	appConn, err := sql.Open("pgx", appDSN)
+	if err != nil {
+		t.Fatalf("open app database: %v", err)
+	}
+	defer func() {
+		if err := appConn.Close(); err != nil {
+			t.Fatalf("close app database: %v", err)
+		}
+	}()
+
+	if err := appConn.PingContext(ctx); err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+
+	appTx, err := appConn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin app transaction: %v", err)
+	}
+	defer rollbackTestTx(t, appTx)
+
+	setCurrentOrg(t, ctx, appTx, stockRLSOrgA)
+	assertStockVisibilityScopedToOrg(t, ctx, appTx)
+	assertMismatchedIngredientInsertRejected(t, ctx, appTx)
 }
 
 func assertAppRoleCannotBypassRLS(t *testing.T, ctx context.Context, conn *sql.DB) {
@@ -215,6 +288,187 @@ func seedRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
 	`)
 }
 
+func seedStockRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
+	t.Helper()
+
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO organizations (id, name, gstin)
+		VALUES
+			('16000000-0000-0000-0000-000000000001', 'Stock RLS Org A', '29ABCDE1234F1Z5'),
+			('16000000-0000-0000-0000-000000000002', 'Stock RLS Org B', '29ABCDE1234F1Z6')
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO outlets (id, org_id, name, address, gstin, place_of_supply)
+		VALUES
+			(
+				'26000000-0000-0000-0000-000000000001',
+				'16000000-0000-0000-0000-000000000001',
+				'Stock RLS Outlet A',
+				'Bengaluru',
+				'29ABCDE1234F1Z5',
+				'KA'
+			),
+			(
+				'26000000-0000-0000-0000-000000000002',
+				'16000000-0000-0000-0000-000000000002',
+				'Stock RLS Outlet B',
+				'Bengaluru',
+				'29ABCDE1234F1Z6',
+				'KA'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO ingredients (id, org_id, name, unit)
+		VALUES
+			(
+				'86000000-0000-0000-0000-000000000001',
+				'16000000-0000-0000-0000-000000000001',
+				'Rice A',
+				'g'
+			),
+			(
+				'86000000-0000-0000-0000-000000000002',
+				'16000000-0000-0000-0000-000000000002',
+				'Rice B',
+				'g'
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO menu_items (
+			id,
+			org_id,
+			outlet_id,
+			name,
+			price_minor,
+			category,
+			hsn_sac_code,
+			active
+		)
+		VALUES
+			(
+				'88000000-0000-0000-0000-000000000001',
+				'16000000-0000-0000-0000-000000000001',
+				'26000000-0000-0000-0000-000000000001',
+				'Meal A',
+				12000,
+				'Meals',
+				'996331',
+				true
+			),
+			(
+				'88000000-0000-0000-0000-000000000002',
+				'16000000-0000-0000-0000-000000000002',
+				'26000000-0000-0000-0000-000000000002',
+				'Meal B',
+				12000,
+				'Meals',
+				'996331',
+				true
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO recipes (
+			id,
+			org_id,
+			menu_item_id,
+			ingredient_id,
+			qty_per_unit
+		)
+		VALUES
+			(
+				'89000000-0000-0000-0000-000000000001',
+				'16000000-0000-0000-0000-000000000001',
+				'88000000-0000-0000-0000-000000000001',
+				'86000000-0000-0000-0000-000000000001',
+				150
+			),
+			(
+				'89000000-0000-0000-0000-000000000002',
+				'16000000-0000-0000-0000-000000000002',
+				'88000000-0000-0000-0000-000000000002',
+				'86000000-0000-0000-0000-000000000002',
+				150
+			)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		INSERT INTO stock_events (
+			id,
+			org_id,
+			outlet_id,
+			ingredient_id,
+			type,
+			qty,
+			ref
+		)
+		VALUES
+			(
+				'8b000000-0000-0000-0000-000000000001',
+				'16000000-0000-0000-0000-000000000001',
+				'26000000-0000-0000-0000-000000000001',
+				'86000000-0000-0000-0000-000000000001',
+				'PURCHASE_IN',
+				5000,
+				'stock-rls-a'
+			),
+			(
+				'8b000000-0000-0000-0000-000000000002',
+				'16000000-0000-0000-0000-000000000002',
+				'26000000-0000-0000-0000-000000000002',
+				'86000000-0000-0000-0000-000000000002',
+				'PURCHASE_IN',
+				5000,
+				'stock-rls-b'
+			)
+	`)
+}
+
+func cleanupStockRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
+	t.Helper()
+
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM stock_events
+		WHERE org_id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM recipes
+		WHERE org_id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM menu_items
+		WHERE org_id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM ingredients
+		WHERE org_id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM outlets
+		WHERE org_id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+	execDBSmokeSQL(t, ctx, conn, `
+		DELETE FROM organizations
+		WHERE id IN (
+			'16000000-0000-0000-0000-000000000001',
+			'16000000-0000-0000-0000-000000000002'
+		)
+	`)
+}
+
 func cleanupRLSFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
 	t.Helper()
 
@@ -290,6 +544,74 @@ func assertBillVisibilityScopedToOrg(t *testing.T, ctx context.Context, tx *sql.
 	}
 }
 
+func assertStockVisibilityScopedToOrg(t *testing.T, ctx context.Context, tx *sql.Tx) {
+	t.Helper()
+
+	var visibleIngredients int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM ingredients`).Scan(&visibleIngredients); err != nil {
+		t.Fatalf("count visible ingredients: %v", err)
+	}
+	if visibleIngredients != 1 {
+		t.Fatalf("visible ingredient count = %d, want 1", visibleIngredients)
+	}
+
+	var orgBIngredients int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM ingredients WHERE org_id = $1`, stockRLSOrgB).Scan(&orgBIngredients); err != nil {
+		t.Fatalf("count org B ingredients from org A context: %v", err)
+	}
+	if orgBIngredients != 0 {
+		t.Fatalf("org B ingredient count from org A context = %d, want 0", orgBIngredients)
+	}
+
+	var visibleMenuItems int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM menu_items`).Scan(&visibleMenuItems); err != nil {
+		t.Fatalf("count visible menu items: %v", err)
+	}
+	if visibleMenuItems != 1 {
+		t.Fatalf("visible menu item count = %d, want 1", visibleMenuItems)
+	}
+
+	var orgBMenuItems int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM menu_items WHERE org_id = $1`, stockRLSOrgB).Scan(&orgBMenuItems); err != nil {
+		t.Fatalf("count org B menu items from org A context: %v", err)
+	}
+	if orgBMenuItems != 0 {
+		t.Fatalf("org B menu item count from org A context = %d, want 0", orgBMenuItems)
+	}
+
+	var visibleRecipes int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM recipes`).Scan(&visibleRecipes); err != nil {
+		t.Fatalf("count visible recipes: %v", err)
+	}
+	if visibleRecipes != 1 {
+		t.Fatalf("visible recipe count = %d, want 1", visibleRecipes)
+	}
+
+	var orgBRecipes int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM recipes WHERE org_id = $1`, stockRLSOrgB).Scan(&orgBRecipes); err != nil {
+		t.Fatalf("count org B recipes from org A context: %v", err)
+	}
+	if orgBRecipes != 0 {
+		t.Fatalf("org B recipe count from org A context = %d, want 0", orgBRecipes)
+	}
+
+	var visibleStockEvents int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stock_events`).Scan(&visibleStockEvents); err != nil {
+		t.Fatalf("count visible stock events: %v", err)
+	}
+	if visibleStockEvents != 1 {
+		t.Fatalf("visible stock event count = %d, want 1", visibleStockEvents)
+	}
+
+	var orgBStockEvents int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stock_events WHERE org_id = $1`, stockRLSOrgB).Scan(&orgBStockEvents); err != nil {
+		t.Fatalf("count org B stock events from org A context: %v", err)
+	}
+	if orgBStockEvents != 0 {
+		t.Fatalf("org B stock event count from org A context = %d, want 0", orgBStockEvents)
+	}
+}
+
 func assertMismatchedOrgInsertRejected(t *testing.T, ctx context.Context, tx *sql.Tx) {
 	t.Helper()
 
@@ -333,5 +655,25 @@ func assertMismatchedOrgInsertRejected(t *testing.T, ctx context.Context, tx *sq
 	}
 	if pgErr.Code != "42501" {
 		t.Fatalf("mismatched org insert SQLSTATE = %s, want 42501", pgErr.Code)
+	}
+}
+
+func assertMismatchedIngredientInsertRejected(t *testing.T, ctx context.Context, tx *sql.Tx) {
+	t.Helper()
+
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO ingredients (id, org_id, name, unit)
+		VALUES ($1, $2, 'Blocked Ingredient', 'kg')
+	`, stockRLSMismatchedIngredient, stockRLSOrgB)
+	if err == nil {
+		t.Fatal("mismatched ingredient insert succeeded")
+	}
+
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		t.Fatalf("mismatched ingredient insert error type = %T, want *pgconn.PgError", err)
+	}
+	if pgErr.Code != "42501" {
+		t.Fatalf("mismatched ingredient insert SQLSTATE = %s, want 42501", pgErr.Code)
 	}
 }
