@@ -21,6 +21,7 @@ const (
 	EventDiscountApplied = "DISCOUNT_APPLIED"
 	EventPaymentTaken    = "PAYMENT_TAKEN"
 	EventBillCancelled   = "BILL_CANCELLED"
+	EventBillReversed    = "BILL_REVERSED"
 
 	// ProjectEventJobKind is the worker job kind used to rebuild a bill from a sync event.
 	ProjectEventJobKind = "billing.project_event"
