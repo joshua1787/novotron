@@ -30,6 +30,8 @@ var (
 	ErrInvalidPairCode = errors.New("invalid pair code")
 	// ErrExpiredPairCode means the submitted pair code is no longer valid.
 	ErrExpiredPairCode = errors.New("expired pair code")
+	// ErrDeviceNotFound means the device is not visible to the authenticated owner.
+	ErrDeviceNotFound = errors.New("device not found")
 )
 
 // DevicePairCode is returned to an owner for provisioning a trusted device.
@@ -179,6 +181,47 @@ func (s *Service) PairDevice(ctx context.Context, code, publicKey string) (Devic
 		DeviceToken: deviceToken,
 		ExpiresIn:   int64(DeviceTokenTTL.Seconds()),
 	}, nil
+}
+
+// RevokeDevice revokes a paired device and invalidates its existing token version.
+func (s *Service) RevokeDevice(ctx context.Context, principal Principal, deviceID string) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if err := principal.validate(); err != nil {
+		return err
+	}
+
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return ErrDeviceNotFound
+	}
+
+	err := s.database.Tx(db.ContextWithTenant(ctx, principal.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(txCtx, `
+			UPDATE devices
+			SET status = 'REVOKED',
+				token_version = token_version + 1
+			WHERE id = $1
+		`, deviceID)
+		if err != nil {
+			return fmt.Errorf("revoke device: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrDeviceNotFound
+		}
+
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrDeviceNotFound) {
+			return err
+		}
+
+		return fmt.Errorf("revoke device: %w", err)
+	}
+
+	return nil
 }
 
 type pairCodeLookup struct {

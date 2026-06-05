@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
 type loginRequest struct {
@@ -139,6 +141,22 @@ func (s *Service) HandlePairDevice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HandleRevokeDevice processes POST /v1/devices/{id}/revoke.
+func (s *Service) HandleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	principal, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	if err := s.RevokeDevice(r.Context(), principal, chi.URLParam(r, "id")); err != nil {
+		writeDeviceManagementError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func refreshTokenFromRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var request tokenRequest
 	if err := decodeJSON(r, &request); err != nil {
@@ -193,6 +211,15 @@ func writeDevicePairingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnauthorized, "invalid pair code")
 	case errors.Is(err, ErrExpiredPairCode):
 		writeError(w, http.StatusGone, "expired pair code")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	}
+}
+
+func writeDeviceManagementError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrDeviceNotFound):
+		writeError(w, http.StatusNotFound, "device not found")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}

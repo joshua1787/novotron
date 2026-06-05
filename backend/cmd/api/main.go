@@ -151,6 +151,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, authService *aut
 				r.Use(auth.AuthMiddleware(tokenService))
 				r.Use(auth.RequireOwner)
 				r.Post("/pair-code", authService.HandleCreateDevicePairCode)
+				r.Post("/{id}/revoke", authService.HandleRevokeDevice)
 			})
 		})
 	}
