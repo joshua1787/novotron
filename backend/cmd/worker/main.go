@@ -24,6 +24,7 @@ import (
 	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
+	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
@@ -143,6 +144,21 @@ func registerStockVarianceReviewer(registry Registry, reviewer *stock.VarianceRe
 	return registry
 }
 
+func registerDigestSnapshotter(registry Registry, service *digest.Service) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if service == nil {
+		return registry
+	}
+
+	registry[digest.SnapshotJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleSnapshotJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -221,6 +237,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerAlertNarrationWorker(registry, alerts.NewNarrationWorker(appDB, narrator))
 	registerPrecisionReviewer(registry, rules.NewPrecisionReviewer(appDB))
 	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
+	registerDigestSnapshotter(registry, digest.NewService(appDB))
 
 	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)

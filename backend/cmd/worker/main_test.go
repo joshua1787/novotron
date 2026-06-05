@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"novotron/backend/internal/alerts"
+	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
@@ -70,6 +71,14 @@ func TestDefaultRegistryCanRegisterStockVarianceReviewer(t *testing.T) {
 
 	if _, ok := registry[stock.ReviewVarianceJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", stock.ReviewVarianceJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterDigestSnapshotter(t *testing.T) {
+	registry := registerDigestSnapshotter(defaultRegistry(), digest.NewService(nil))
+
+	if _, ok := registry[digest.SnapshotJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", digest.SnapshotJobKind)
 	}
 }
 

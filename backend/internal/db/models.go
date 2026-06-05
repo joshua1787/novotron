@@ -126,6 +126,16 @@ type BillLine struct {
 	LineTotalMinor int64
 }
 
+type DailyDigest struct {
+	ID           pgtype.UUID
+	OrgID        pgtype.UUID
+	OutletID     pgtype.UUID
+	BusinessDate pgtype.Date
+	Digest       []byte
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type Device struct {
 	ID           pgtype.UUID
 	OrgID        pgtype.UUID

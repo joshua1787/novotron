@@ -24,6 +24,7 @@ import (
 	"novotron/backend/internal/catalog"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
+	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/shifts"
 	syncsvc "novotron/backend/internal/sync"
@@ -185,12 +186,14 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills/{id}", billQueryService.HandleGetBill)
 
 		alertQueryService := alerts.NewQueryService(database)
+		digestService := digest.NewService(database)
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
 			r.Use(auth.RequireOwner)
 			r.Get("/v1/alerts", alertQueryService.HandleListAlerts)
 			r.Get("/v1/alerts/{id}", alertQueryService.HandleGetAlert)
 			r.Post("/v1/alerts/{id}/review", alertQueryService.HandleReviewAlert)
+			r.Get("/v1/digest", digestService.HandleGetDigest)
 		})
 
 		shiftService := shifts.NewService(database)
