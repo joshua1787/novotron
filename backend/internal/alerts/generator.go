@@ -32,11 +32,17 @@ type RuleEvaluator interface {
 	Evaluate(context.Context, rules.Window) ([]rules.Finding, error)
 }
 
+// AlertNotifier enqueues side effects for newly-created alerts inside the same transaction.
+type AlertNotifier interface {
+	EnqueueAlert(context.Context, pgx.Tx, string) error
+}
+
 // Generator creates durable alerts from deterministic signals and rule findings.
 type Generator struct {
 	database *db.DB
 	rules    RuleEvaluator
 	narrator ai.Narrator
+	notifier AlertNotifier
 	now      func() time.Time
 }
 
@@ -60,6 +66,14 @@ func NewGenerator(database *db.DB, ruleEngine RuleEvaluator) *Generator {
 func NewGeneratorWithNarrator(database *db.DB, ruleEngine RuleEvaluator, narrator ai.Narrator) *Generator {
 	generator := NewGenerator(database, ruleEngine)
 	generator.narrator = narrator
+
+	return generator
+}
+
+// NewGeneratorWithNotifications creates an alert generator with narration and delivery enqueueing.
+func NewGeneratorWithNotifications(database *db.DB, ruleEngine RuleEvaluator, narrator ai.Narrator, notifier AlertNotifier) *Generator {
+	generator := NewGeneratorWithNarrator(database, ruleEngine, narrator)
+	generator.notifier = notifier
 
 	return generator
 }
@@ -143,6 +157,9 @@ func (g *Generator) CreateAlertForOutboxSignal(ctx context.Context, orgID string
 		if err != nil {
 			return err
 		}
+		if err := g.enqueueCreatedAlert(txCtx, tx, generated); err != nil {
+			return err
+		}
 
 		if _, err := tx.Exec(txCtx, `
 			UPDATE outbox
@@ -176,7 +193,10 @@ func (g *Generator) CreateAlertForSignal(ctx context.Context, orgID string, topi
 	err = g.database.Tx(db.ContextWithTenant(ctx, alert.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
 		var createErr error
 		generated, createErr = createDeduped(txCtx, tx, alert, evidenceIDs, logicalKey)
-		return createErr
+		if createErr != nil {
+			return createErr
+		}
+		return g.enqueueCreatedAlert(txCtx, tx, generated)
 	})
 	if err != nil {
 		return GeneratedAlert{}, err
@@ -215,7 +235,10 @@ func (g *Generator) CreateAlertsForFindings(ctx context.Context, findings []rule
 		err = g.database.Tx(db.ContextWithTenant(ctx, alert.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
 			var createErr error
 			one, createErr = createDeduped(txCtx, tx, alert, evidenceIDs, logicalKey)
-			return createErr
+			if createErr != nil {
+				return createErr
+			}
+			return g.enqueueCreatedAlert(txCtx, tx, one)
 		})
 		if err != nil {
 			return nil, err
@@ -232,6 +255,13 @@ func (g *Generator) currentTime() time.Time {
 	}
 
 	return time.Now().UTC()
+}
+
+func (g *Generator) enqueueCreatedAlert(ctx context.Context, tx pgx.Tx, generated GeneratedAlert) error {
+	if g == nil || g.notifier == nil || !generated.Created {
+		return nil
+	}
+	return g.notifier.EnqueueAlert(ctx, tx, generated.AlertID)
 }
 
 func (g *Generator) alertForFinding(ctx context.Context, finding rules.Finding) (Alert, []string, string, error) {

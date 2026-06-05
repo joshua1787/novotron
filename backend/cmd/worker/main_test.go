@@ -15,6 +15,7 @@ import (
 	"novotron/backend/internal/alerts"
 	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
 )
@@ -79,6 +80,14 @@ func TestDefaultRegistryCanRegisterDigestSnapshotter(t *testing.T) {
 
 	if _, ok := registry[digest.SnapshotJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", digest.SnapshotJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterNotificationDelivery(t *testing.T) {
+	registry := registerNotificationDelivery(defaultRegistry(), notifications.NewService(nil, notifications.Config{}, nil))
+
+	if _, ok := registry[notifications.DeliverJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", notifications.DeliverJobKind)
 	}
 }
 

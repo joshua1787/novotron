@@ -26,6 +26,7 @@ import (
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
 )
@@ -159,6 +160,21 @@ func registerDigestSnapshotter(registry Registry, service *digest.Service) Regis
 	return registry
 }
 
+func registerNotificationDelivery(registry Registry, service *notifications.Service) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if service == nil {
+		return registry
+	}
+
+	registry[notifications.DeliverJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleDeliveryJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -231,17 +247,36 @@ func run(ctx context.Context, logOutput io.Writer) error {
 		return err
 	}
 
+	notificationService := newNotificationService(appDB, cfg)
 	registry := defaultRegistry(billing.NewProjector(appDB))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
-	registerAlertGenerator(registry, alerts.NewGeneratorWithNarrator(appDB, rules.NewEngine(appDB), narrator))
+	registerAlertGenerator(registry, alerts.NewGeneratorWithNotifications(appDB, rules.NewEngine(appDB), narrator, notificationService))
 	registerAlertNarrationWorker(registry, alerts.NewNarrationWorker(appDB, narrator))
 	registerPrecisionReviewer(registry, rules.NewPrecisionReviewer(appDB))
 	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
-	registerDigestSnapshotter(registry, digest.NewService(appDB))
+	registerDigestSnapshotter(registry, digest.NewServiceWithNotifier(appDB, notificationService))
+	registerNotificationDelivery(registry, notificationService)
 
 	worker := newWorker(pool, registry, logger)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
 	return worker.Run(ctx)
+}
+
+func newNotificationService(appDB *db.DB, cfg config.Config) *notifications.Service {
+	return notifications.NewService(appDB, notifications.Config{
+		NtfyTopic:     cfg.Notify.NtfyTopic,
+		DigestEmailTo: cfg.Notify.DigestEmailTo,
+	}, map[string]notifications.Channel{
+		notifications.ChannelNtfy: notifications.NtfyChannel{
+			BaseURL: cfg.Notify.NtfyBaseURL,
+			Topic:   cfg.Notify.NtfyTopic,
+		},
+		notifications.ChannelEmail: notifications.SMTPChannel{
+			Host: cfg.Notify.SMTPHost,
+			Port: cfg.Notify.SMTPPort,
+			From: cfg.Notify.SMTPFrom,
+		},
+	})
 }
 
 func newWorker(pool *pgxpool.Pool, registry Registry, logger *slog.Logger) *Worker {

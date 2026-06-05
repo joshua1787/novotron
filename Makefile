@@ -38,6 +38,24 @@ MINIO_REGION ?= $(shell sed -n 's/^MINIO_REGION=//p' $(ENV_FILE))
 export MINIO_REGION
 JWT_SECRET ?= $(shell sed -n 's/^JWT_SECRET=//p' $(ENV_FILE))
 export JWT_SECRET
+NTFY_BASE_URL ?= $(shell sed -n 's/^NTFY_BASE_URL=//p' $(ENV_FILE))
+export NTFY_BASE_URL
+NTFY_TOPIC ?= $(shell sed -n 's/^NTFY_TOPIC=//p' $(ENV_FILE))
+export NTFY_TOPIC
+SMTP_HOST ?= $(shell sed -n 's/^SMTP_HOST=//p' $(ENV_FILE))
+export SMTP_HOST
+SMTP_PORT ?= $(shell sed -n 's/^SMTP_PORT=//p' $(ENV_FILE))
+export SMTP_PORT
+SMTP_FROM ?= $(shell sed -n 's/^SMTP_FROM=//p' $(ENV_FILE))
+export SMTP_FROM
+DIGEST_EMAIL_TO ?= $(shell sed -n 's/^DIGEST_EMAIL_TO=//p' $(ENV_FILE))
+export DIGEST_EMAIL_TO
+WHATSAPP_ENABLED ?= $(shell sed -n 's/^WHATSAPP_ENABLED=//p' $(ENV_FILE))
+export WHATSAPP_ENABLED
+WHATSAPP_ENDPOINT ?= $(shell sed -n 's/^WHATSAPP_ENDPOINT=//p' $(ENV_FILE))
+export WHATSAPP_ENDPOINT
+WHATSAPP_TOKEN ?= $(shell sed -n 's/^WHATSAPP_TOKEN=//p' $(ENV_FILE))
+export WHATSAPP_TOKEN
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose

@@ -50,6 +50,20 @@ services:
       - "${MAILHOG_SMTP_PORT:-1025}:1025"
       - "${MAILHOG_HTTP_PORT:-8025}:8025"
 
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: novotron-ntfy-dev
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-http://localhost:8092}
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+    ports:
+      - "${NTFY_HTTP_PORT:-8092}:80"
+    volumes:
+      - ntfy_cache:/var/cache/ntfy
+
 volumes:
   postgres_data:
   minio_data:
+  ntfy_cache:

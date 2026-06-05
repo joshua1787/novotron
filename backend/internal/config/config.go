@@ -8,12 +8,19 @@ import (
 )
 
 const (
-	defaultEnvironment = "development"
-	defaultHTTPAddr    = ":8090"
-	defaultLogLevel    = "info"
-	defaultAIProvider  = "fake"
-	defaultAIModel     = "claude-3-5-haiku-latest"
-	defaultMinIORegion = "us-east-1"
+	defaultEnvironment     = "development"
+	defaultHTTPAddr        = ":8090"
+	defaultLogLevel        = "info"
+	defaultAIProvider      = "fake"
+	defaultAIModel         = "claude-3-5-haiku-latest"
+	defaultMinIORegion     = "us-east-1"
+	defaultNtfyBaseURL     = "http://localhost:8092"
+	defaultNtfyTopic       = "novotron-dev-alerts"
+	defaultSMTPHost        = "localhost"
+	defaultSMTPPort        = "1025"
+	defaultSMTPFrom        = "alerts@novotron.local"
+	defaultDigestEmailTo   = "owner@novotron.local"
+	defaultWhatsAppEnabled = "false"
 )
 
 // Config is the typed runtime configuration shared by backend processes.
@@ -24,6 +31,7 @@ type Config struct {
 	MinIO       MinIOConfig
 	Auth        AuthConfig
 	AI          AIConfig
+	Notify      NotifyConfig
 	Log         LogConfig
 }
 
@@ -58,6 +66,19 @@ type AIConfig struct {
 	Provider        string
 	Model           string
 	AnthropicAPIKey string
+}
+
+// NotifyConfig contains free-first notification channel settings.
+type NotifyConfig struct {
+	NtfyBaseURL      string
+	NtfyTopic        string
+	SMTPHost         string
+	SMTPPort         string
+	SMTPFrom         string
+	DigestEmailTo    string
+	WhatsAppEnabled  bool
+	WhatsAppEndpoint string
+	WhatsAppToken    string
 }
 
 // LogConfig contains structured logging settings.
@@ -97,6 +118,17 @@ func load(lookup lookupFunc) (Config, error) {
 			Provider:        strings.ToLower(optionalString(lookup, "AI_PROVIDER", defaultAIProvider)),
 			Model:           optionalString(lookup, "AI_MODEL", defaultAIModel),
 			AnthropicAPIKey: requiredString(lookup, "ANTHROPIC_API_KEY"),
+		},
+		Notify: NotifyConfig{
+			NtfyBaseURL:      optionalString(lookup, "NTFY_BASE_URL", defaultNtfyBaseURL),
+			NtfyTopic:        optionalString(lookup, "NTFY_TOPIC", defaultNtfyTopic),
+			SMTPHost:         optionalString(lookup, "SMTP_HOST", defaultSMTPHost),
+			SMTPPort:         optionalString(lookup, "SMTP_PORT", defaultSMTPPort),
+			SMTPFrom:         optionalString(lookup, "SMTP_FROM", defaultSMTPFrom),
+			DigestEmailTo:    optionalString(lookup, "DIGEST_EMAIL_TO", defaultDigestEmailTo),
+			WhatsAppEnabled:  optionalBool(lookup, "WHATSAPP_ENABLED", defaultWhatsAppEnabled),
+			WhatsAppEndpoint: optionalString(lookup, "WHATSAPP_ENDPOINT", ""),
+			WhatsAppToken:    requiredString(lookup, "WHATSAPP_TOKEN"),
 		},
 		Log: LogConfig{
 			Level: optionalString(lookup, "LOG_LEVEL", defaultLogLevel),
@@ -151,6 +183,32 @@ func validate(cfg Config) error {
 	if cfg.AI.Model == "" {
 		return fmt.Errorf("config validation failed: AI_MODEL must not be empty")
 	}
+	if cfg.Notify.NtfyBaseURL == "" {
+		return fmt.Errorf("config validation failed: NTFY_BASE_URL must not be empty")
+	}
+	if cfg.Notify.NtfyTopic == "" {
+		return fmt.Errorf("config validation failed: NTFY_TOPIC must not be empty")
+	}
+	if cfg.Notify.SMTPHost == "" {
+		return fmt.Errorf("config validation failed: SMTP_HOST must not be empty")
+	}
+	if cfg.Notify.SMTPPort == "" {
+		return fmt.Errorf("config validation failed: SMTP_PORT must not be empty")
+	}
+	if cfg.Notify.SMTPFrom == "" {
+		return fmt.Errorf("config validation failed: SMTP_FROM must not be empty")
+	}
+	if cfg.Notify.DigestEmailTo == "" {
+		return fmt.Errorf("config validation failed: DIGEST_EMAIL_TO must not be empty")
+	}
+	if cfg.Notify.WhatsAppEnabled {
+		if cfg.Notify.WhatsAppEndpoint == "" {
+			return fmt.Errorf("config validation failed: WHATSAPP_ENDPOINT is required when WHATSAPP_ENABLED=true")
+		}
+		if cfg.Notify.WhatsAppToken == "" {
+			return fmt.Errorf("config validation failed: WHATSAPP_TOKEN is required when WHATSAPP_ENABLED=true")
+		}
+	}
 	switch cfg.AI.Provider {
 	case "fake":
 	case "anthropic":
@@ -185,4 +243,14 @@ func optionalString(lookup lookupFunc, name, fallback string) string {
 	}
 
 	return value
+}
+
+func optionalBool(lookup lookupFunc, name, fallback string) bool {
+	value := strings.ToLower(optionalString(lookup, name, fallback))
+	switch value {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }

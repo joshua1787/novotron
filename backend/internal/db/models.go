@@ -218,6 +218,25 @@ type MenuItem struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type NotificationDelivery struct {
+	ID             pgtype.UUID
+	OrgID          pgtype.UUID
+	Channel        string
+	Kind           string
+	Target         string
+	Subject        string
+	Body           string
+	Payload        []byte
+	Status         string
+	Attempts       int32
+	LastError      pgtype.Text
+	SentAt         pgtype.Timestamptz
+	SourceAlertID  pgtype.UUID
+	SourceDigestID pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type Organization struct {
 	ID        pgtype.UUID
 	Name      string

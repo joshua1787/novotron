@@ -77,6 +77,21 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	if cfg.AI.Model != defaultAIModel {
 		t.Fatalf("AI.Model = %q, want %q", cfg.AI.Model, defaultAIModel)
 	}
+	if cfg.Notify.NtfyBaseURL != defaultNtfyBaseURL {
+		t.Fatalf("Notify.NtfyBaseURL = %q, want %q", cfg.Notify.NtfyBaseURL, defaultNtfyBaseURL)
+	}
+	if cfg.Notify.NtfyTopic != defaultNtfyTopic {
+		t.Fatalf("Notify.NtfyTopic = %q, want %q", cfg.Notify.NtfyTopic, defaultNtfyTopic)
+	}
+	if cfg.Notify.SMTPHost != defaultSMTPHost {
+		t.Fatalf("Notify.SMTPHost = %q, want %q", cfg.Notify.SMTPHost, defaultSMTPHost)
+	}
+	if cfg.Notify.SMTPPort != defaultSMTPPort {
+		t.Fatalf("Notify.SMTPPort = %q, want %q", cfg.Notify.SMTPPort, defaultSMTPPort)
+	}
+	if cfg.Notify.SMTPFrom != defaultSMTPFrom {
+		t.Fatalf("Notify.SMTPFrom = %q, want %q", cfg.Notify.SMTPFrom, defaultSMTPFrom)
+	}
 	if cfg.Log.Level != "debug" {
 		t.Fatalf("Log.Level = %q, want debug", cfg.Log.Level)
 	}
@@ -114,6 +129,12 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	}
 	if cfg.MinIO.Region != defaultMinIORegion {
 		t.Fatalf("MinIO.Region = %q, want %q", cfg.MinIO.Region, defaultMinIORegion)
+	}
+	if cfg.Notify.DigestEmailTo != defaultDigestEmailTo {
+		t.Fatalf("Notify.DigestEmailTo = %q, want %q", cfg.Notify.DigestEmailTo, defaultDigestEmailTo)
+	}
+	if cfg.Notify.WhatsAppEnabled {
+		t.Fatal("Notify.WhatsAppEnabled defaulted to true")
 	}
 }
 
@@ -171,6 +192,26 @@ func TestDefaultHTTPAddrAvoidsReservedLocalPorts(t *testing.T) {
 		if defaultHTTPAddr == reserved {
 			t.Fatalf("defaultHTTPAddr = %q, must not use reserved local port", defaultHTTPAddr)
 		}
+	}
+}
+
+func TestLoadWhatsAppProviderRequiresPaidChannelConfigWhenEnabled(t *testing.T) {
+	_, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
+		"WHATSAPP_ENABLED":    "true",
+	}))
+	if err == nil {
+		t.Fatal("load accepted enabled WhatsApp without provider config")
+	}
+	if !strings.Contains(err.Error(), "WHATSAPP_ENDPOINT") {
+		t.Fatalf("error = %q, want WHATSAPP_ENDPOINT", err)
 	}
 }
 

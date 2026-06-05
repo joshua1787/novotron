@@ -37,11 +37,22 @@ var (
 // Service builds daily digests from tenant-scoped projections.
 type Service struct {
 	database *db.DB
+	notifier DigestNotifier
 }
 
 // NewService creates a daily digest service backed by the app database role.
 func NewService(database *db.DB) *Service {
 	return &Service{database: database}
+}
+
+// DigestNotifier enqueues side effects for persisted daily digests inside the same transaction.
+type DigestNotifier interface {
+	EnqueueDigest(context.Context, pgx.Tx, string) error
+}
+
+// NewServiceWithNotifier creates a digest service that enqueues digest delivery jobs.
+func NewServiceWithNotifier(database *db.DB, notifier DigestNotifier) *Service {
+	return &Service{database: database, notifier: notifier}
 }
 
 // BuildRequest selects the digest business date and outlet scope.
@@ -189,7 +200,8 @@ func (s *Service) HandleSnapshotJob(ctx context.Context, payload []byte) error {
 		return err
 	}
 	return s.database.Tx(db.ContextWithTenant(ctx, request.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(txCtx, `
+		var digestID string
+		err := tx.QueryRow(txCtx, `
 			INSERT INTO daily_digests (
 				org_id,
 				outlet_id,
@@ -206,9 +218,15 @@ func (s *Service) HandleSnapshotJob(ctx context.Context, payload []byte) error {
 			DO UPDATE SET
 				digest = EXCLUDED.digest,
 				updated_at = now()
-		`, normalized.OutletID, normalized.Date.Format(time.DateOnly), body)
+			RETURNING id::text
+		`, normalized.OutletID, normalized.Date.Format(time.DateOnly), body).Scan(&digestID)
 		if err != nil {
 			return fmt.Errorf("upsert digest snapshot: %w", err)
+		}
+		if s.notifier != nil {
+			if err := s.notifier.EnqueueDigest(txCtx, tx, digestID); err != nil {
+				return err
+			}
 		}
 
 		return nil
