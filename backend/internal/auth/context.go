@@ -4,6 +4,7 @@ import "context"
 
 type principalContextKey struct{}
 type devicePrincipalContextKey struct{}
+type staffPrincipalContextKey struct{}
 
 // ContextWithPrincipal stores the authenticated tenant principal on ctx.
 func ContextWithPrincipal(ctx context.Context, principal Principal) context.Context {
@@ -36,6 +37,24 @@ func DevicePrincipalFromContext(ctx context.Context) (DevicePrincipal, bool) {
 	}
 	if err := principal.validate(); err != nil {
 		return DevicePrincipal{}, false
+	}
+
+	return principal, true
+}
+
+// ContextWithStaffPrincipal stores the authenticated staff actor principal on ctx.
+func ContextWithStaffPrincipal(ctx context.Context, principal StaffPrincipal) context.Context {
+	return context.WithValue(ctx, staffPrincipalContextKey{}, principal)
+}
+
+// StaffPrincipalFromContext returns the authenticated staff actor principal, if present.
+func StaffPrincipalFromContext(ctx context.Context) (StaffPrincipal, bool) {
+	principal, ok := ctx.Value(staffPrincipalContextKey{}).(StaffPrincipal)
+	if !ok {
+		return StaffPrincipal{}, false
+	}
+	if err := principal.validate(); err != nil {
+		return StaffPrincipal{}, false
 	}
 
 	return principal, true

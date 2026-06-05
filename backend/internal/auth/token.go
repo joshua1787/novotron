@@ -20,6 +20,8 @@ const (
 	RefreshTokenTTL = 30 * 24 * time.Hour
 	// DeviceTokenTTL is the lifetime for paired device tokens.
 	DeviceTokenTTL = 365 * 24 * time.Hour
+	// StaffSessionTokenTTL is the lifetime for staff sessions on a paired device.
+	StaffSessionTokenTTL = 12 * time.Hour
 )
 
 // TokenKind identifies how a signed token may be used.
@@ -29,6 +31,7 @@ const (
 	TokenKindAccess  TokenKind = "access"
 	TokenKindRefresh TokenKind = "refresh"
 	TokenKindDevice  TokenKind = "device"
+	TokenKindStaff   TokenKind = "staff_session"
 )
 
 // Principal is the tenant-scoped user identity carried in auth tokens.
@@ -44,6 +47,15 @@ type DevicePrincipal struct {
 	OrgID        string
 	OutletID     string
 	TokenVersion int
+}
+
+// StaffPrincipal is the tenant-scoped actor identity carried in staff session tokens.
+type StaffPrincipal struct {
+	StaffID  string
+	OrgID    string
+	OutletID string
+	DeviceID string
+	Role     string
 }
 
 // Claims contains Novotron auth claims plus registered JWT claims.
@@ -62,6 +74,17 @@ type DeviceClaims struct {
 	OutletID     string    `json:"outlet_id"`
 	TokenVersion int       `json:"token_version"`
 	Kind         TokenKind `json:"kind"`
+	jwt.RegisteredClaims
+}
+
+// StaffClaims contains staff session claims plus registered JWT claims.
+type StaffClaims struct {
+	StaffID  string    `json:"staff_id"`
+	OrgID    string    `json:"org_id"`
+	OutletID string    `json:"outlet_id"`
+	DeviceID string    `json:"device_id"`
+	Role     string    `json:"role"`
+	Kind     TokenKind `json:"kind"`
 	jwt.RegisteredClaims
 }
 
@@ -178,6 +201,90 @@ func (s *TokenService) ParseDeviceToken(tokenString string) (*DeviceClaims, erro
 		return nil, fmt.Errorf("device token is invalid")
 	}
 	if claims.Kind != TokenKindDevice {
+		return nil, fmt.Errorf("token kind %q is not allowed", claims.Kind)
+	}
+	if err := claims.validate(); err != nil {
+		return nil, err
+	}
+
+	return claims, nil
+}
+
+// IssueStaffSessionToken signs a short-lived token for the staff member acting on a paired device.
+func (s *TokenService) IssueStaffSessionToken(principal StaffPrincipal) (string, error) {
+	if s == nil {
+		return "", fmt.Errorf("token service is nil")
+	}
+	if err := principal.validate(); err != nil {
+		return "", err
+	}
+	tokenID, err := newTokenID()
+	if err != nil {
+		return "", err
+	}
+
+	now := s.currentTime()
+	claims := StaffClaims{
+		StaffID:  principal.StaffID,
+		OrgID:    principal.OrgID,
+		OutletID: principal.OutletID,
+		DeviceID: principal.DeviceID,
+		Role:     principal.Role,
+		Kind:     TokenKindStaff,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    tokenIssuer,
+			Subject:   principal.StaffID,
+			ExpiresAt: jwt.NewNumericDate(now.Add(StaffSessionTokenTTL)),
+			NotBefore: jwt.NewNumericDate(now),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ID:        tokenID,
+		},
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := token.SignedString(s.secret)
+	if err != nil {
+		return "", fmt.Errorf("sign staff session token: %w", err)
+	}
+
+	return signed, nil
+}
+
+// ParseStaffSessionToken validates a signed staff session token and returns its claims.
+func (s *TokenService) ParseStaffSessionToken(tokenString string) (*StaffClaims, error) {
+	if s == nil {
+		return nil, fmt.Errorf("token service is nil")
+	}
+	tokenString = strings.TrimSpace(tokenString)
+	if tokenString == "" {
+		return nil, fmt.Errorf("token is required")
+	}
+
+	claims := &StaffClaims{}
+	token, err := jwt.ParseWithClaims(
+		tokenString,
+		claims,
+		func(token *jwt.Token) (any, error) {
+			if token.Method != jwt.SigningMethodHS256 {
+				return nil, fmt.Errorf("unexpected signing method %q", token.Header["alg"])
+			}
+
+			return s.secret, nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(tokenIssuer),
+		jwt.WithExpirationRequired(),
+		jwt.WithNotBeforeRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithTimeFunc(s.currentTime),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("validate staff session token: %w", err)
+	}
+	if token == nil || !token.Valid {
+		return nil, fmt.Errorf("staff session token is invalid")
+	}
+	if claims.Kind != TokenKindStaff {
 		return nil, fmt.Errorf("token kind %q is not allowed", claims.Kind)
 	}
 	if err := claims.validate(); err != nil {
@@ -324,6 +431,26 @@ func (p DevicePrincipal) validate() error {
 	return nil
 }
 
+func (p StaffPrincipal) validate() error {
+	if strings.TrimSpace(p.StaffID) == "" {
+		return fmt.Errorf("staff ID is required")
+	}
+	if strings.TrimSpace(p.OrgID) == "" {
+		return fmt.Errorf("org ID is required")
+	}
+	if strings.TrimSpace(p.OutletID) == "" {
+		return fmt.Errorf("outlet ID is required")
+	}
+	if strings.TrimSpace(p.DeviceID) == "" {
+		return fmt.Errorf("device ID is required")
+	}
+	if strings.TrimSpace(p.Role) == "" {
+		return fmt.Errorf("role is required")
+	}
+
+	return nil
+}
+
 func (c Claims) validate() error {
 	if c.Subject != c.UserID {
 		return fmt.Errorf("token subject does not match user ID")
@@ -346,5 +473,19 @@ func (c DeviceClaims) validate() error {
 		OrgID:        c.OrgID,
 		OutletID:     c.OutletID,
 		TokenVersion: c.TokenVersion,
+	}.validate()
+}
+
+func (c StaffClaims) validate() error {
+	if c.Subject != c.StaffID {
+		return fmt.Errorf("token subject does not match staff ID")
+	}
+
+	return StaffPrincipal{
+		StaffID:  c.StaffID,
+		OrgID:    c.OrgID,
+		OutletID: c.OutletID,
+		DeviceID: c.DeviceID,
+		Role:     c.Role,
 	}.validate()
 }

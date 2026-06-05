@@ -48,6 +48,18 @@ type pairDeviceResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 }
 
+type staffClockInRequest struct {
+	StaffID string `json:"staff_id"`
+	PIN     string `json:"pin"`
+}
+
+type staffSessionResponse struct {
+	StaffID           string `json:"staff_id"`
+	StaffSessionToken string `json:"staff_session_token"`
+	TokenType         string `json:"token_type"`
+	ExpiresIn         int64  `json:"expires_in"`
+}
+
 // HandleLogin processes POST /v1/auth/login.
 func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	var request loginRequest
@@ -157,6 +169,34 @@ func (s *Service) HandleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// HandleStaffClockIn processes POST /v1/staff/clock-in on a paired device.
+func (s *Service) HandleStaffClockIn(w http.ResponseWriter, r *http.Request) {
+	var request staffClockInRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	device, ok := DevicePrincipalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "device authentication required")
+		return
+	}
+
+	session, err := s.ClockInStaff(r.Context(), device, request.StaffID, request.PIN)
+	if err != nil {
+		writeStaffSessionError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, staffSessionResponse{
+		StaffID:           session.StaffID,
+		StaffSessionToken: session.Token,
+		TokenType:         "Bearer",
+		ExpiresIn:         session.ExpiresIn,
+	})
+}
+
 func refreshTokenFromRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var request tokenRequest
 	if err := decodeJSON(r, &request); err != nil {
@@ -220,6 +260,15 @@ func writeDeviceManagementError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrDeviceNotFound):
 		writeError(w, http.StatusNotFound, "device not found")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	}
+}
+
+func writeStaffSessionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidStaffPIN):
+		writeError(w, http.StatusUnauthorized, "invalid staff credentials")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}

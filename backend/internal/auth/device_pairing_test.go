@@ -231,6 +231,8 @@ func cleanupDevicePairingFixtures(t *testing.T, ctx context.Context, conn *sql.D
 		`DELETE FROM device_pair_codes WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
 		`DELETE FROM devices WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
 		`DELETE FROM users WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
+		`DELETE FROM staff_outlet_history WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
+		`DELETE FROM staff WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
 		`DELETE FROM outlets WHERE org_id = '1c000000-0000-0000-0000-000000000001'`,
 		`DELETE FROM organizations WHERE id = '1c000000-0000-0000-0000-000000000001'`,
 	} {

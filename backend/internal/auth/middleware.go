@@ -14,6 +14,9 @@ import (
 )
 
 const (
+	// StaffSessionHeader carries the short staff-session token alongside device auth.
+	StaffSessionHeader = "X-Staff-Session-Token"
+
 	// RoleOwner can administer an organization.
 	RoleOwner = "OWNER"
 	// RoleManager can operate manager-level workflows.
@@ -89,6 +92,47 @@ func DeviceAuthMiddleware(database *db.DB, tokens *TokenService) func(http.Handl
 			}
 
 			ctx := ContextWithDevicePrincipal(r.Context(), principal)
+			ctx = db.ContextWithTenant(ctx, principal.OrgID)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// StaffSessionMiddleware validates the staff session token used to stamp event actors.
+func StaffSessionMiddleware(tokens *TokenService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			token := strings.TrimSpace(r.Header.Get(StaffSessionHeader))
+			if token == "" {
+				http.Error(w, "staff session token is required", http.StatusUnauthorized)
+				return
+			}
+			if tokens == nil {
+				http.Error(w, "staff token service is not configured", http.StatusInternalServerError)
+				return
+			}
+
+			claims, err := tokens.ParseStaffSessionToken(token)
+			if err != nil {
+				http.Error(w, "invalid staff session token", http.StatusUnauthorized)
+				return
+			}
+
+			principal := StaffPrincipal{
+				StaffID:  claims.StaffID,
+				OrgID:    claims.OrgID,
+				OutletID: claims.OutletID,
+				DeviceID: claims.DeviceID,
+				Role:     claims.Role,
+			}
+			if device, ok := DevicePrincipalFromContext(r.Context()); ok {
+				if principal.OrgID != device.OrgID || principal.OutletID != device.OutletID || principal.DeviceID != device.DeviceID {
+					http.Error(w, "staff session does not match device", http.StatusForbidden)
+					return
+				}
+			}
+
+			ctx := ContextWithStaffPrincipal(r.Context(), principal)
 			ctx = db.ContextWithTenant(ctx, principal.OrgID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

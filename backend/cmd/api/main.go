@@ -83,7 +83,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, authService, tokenService),
+		}, database, authService, tokenService),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -114,7 +114,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, authService *auth.Service, tokenService *auth.TokenService) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, tokenService *auth.TokenService) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -153,6 +153,9 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, authService *aut
 				r.Post("/pair-code", authService.HandleCreateDevicePairCode)
 				r.Post("/{id}/revoke", authService.HandleRevokeDevice)
 			})
+		})
+		router.Route("/v1/staff", func(r chi.Router) {
+			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
 		})
 	}
 

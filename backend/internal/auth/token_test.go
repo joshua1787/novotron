@@ -105,6 +105,49 @@ func TestDeviceTokenRoundTripCarriesDevicePrincipal(t *testing.T) {
 	}
 }
 
+func TestStaffSessionTokenRoundTripCarriesActorPrincipal(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+	principal := StaffPrincipal{
+		StaffID:  "staff_123",
+		OrgID:    "org_456",
+		OutletID: "outlet_789",
+		DeviceID: "device_abc",
+		Role:     "CASHIER",
+	}
+
+	token, err := service.IssueStaffSessionToken(principal)
+	if err != nil {
+		t.Fatalf("IssueStaffSessionToken: %v", err)
+	}
+
+	claims, err := service.ParseStaffSessionToken(token)
+	if err != nil {
+		t.Fatalf("ParseStaffSessionToken: %v", err)
+	}
+	if claims.Kind != TokenKindStaff {
+		t.Fatalf("Kind = %q, want %q", claims.Kind, TokenKindStaff)
+	}
+	if claims.StaffID != principal.StaffID {
+		t.Fatalf("StaffID = %q, want %q", claims.StaffID, principal.StaffID)
+	}
+	if claims.OrgID != principal.OrgID {
+		t.Fatalf("OrgID = %q, want %q", claims.OrgID, principal.OrgID)
+	}
+	if claims.OutletID != principal.OutletID {
+		t.Fatalf("OutletID = %q, want %q", claims.OutletID, principal.OutletID)
+	}
+	if claims.DeviceID != principal.DeviceID {
+		t.Fatalf("DeviceID = %q, want %q", claims.DeviceID, principal.DeviceID)
+	}
+	if claims.Role != principal.Role {
+		t.Fatalf("Role = %q, want %q", claims.Role, principal.Role)
+	}
+	if _, err := service.ParseDeviceToken(token); err == nil {
+		t.Fatal("ParseDeviceToken with staff session token: expected error")
+	}
+}
+
 func TestTamperedJWTRejected(t *testing.T) {
 	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
 	service := newTestTokenService(t, now)
