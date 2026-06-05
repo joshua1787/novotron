@@ -1,0 +1,113 @@
+SHELL := /bin/sh
+
+BIN_DIR := bin
+BIN_ABS := $(CURDIR)/$(BIN_DIR)
+GO_CACHE_DIR := $(CURDIR)/.cache/go-build
+GO_MOD_CACHE_DIR := $(CURDIR)/.cache/gomod
+ENV_FILE ?= deploy/.env.example
+COMPOSE_FILE := deploy/docker-compose.dev.yml
+GOOSE_DIR := backend/migrations
+SQLC_CONFIG := backend/sqlc/sqlc.yaml
+
+export GOCACHE := $(GO_CACHE_DIR)
+export GOMODCACHE := $(GO_MOD_CACHE_DIR)
+
+DATABASE_URL ?= $(shell sed -n 's/^DATABASE_URL=//p' $(ENV_FILE))
+
+GOOSE_MODULE := github.com/pressly/goose/v3
+GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose
+GOOSE_VERSION := $(shell go list -m -f '{{.Version}}' $(GOOSE_MODULE))
+GOOSE := $(BIN_DIR)/goose
+
+SQLC_MODULE := github.com/sqlc-dev/sqlc
+SQLC_CMD := github.com/sqlc-dev/sqlc/cmd/sqlc
+SQLC_VERSION := $(shell go list -m -f '{{.Version}}' $(SQLC_MODULE))
+SQLC := $(BIN_DIR)/sqlc
+
+GOLANGCI_LINT_MODULE := github.com/golangci/golangci-lint/v2
+GOLANGCI_LINT_CMD := github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+GOLANGCI_LINT_VERSION := $(shell go list -m -f '{{.Version}}' $(GOLANGCI_LINT_MODULE))
+GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
+
+GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
+
+.PHONY: up down migrate migrate-down sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy ci tools
+
+up:
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d
+
+down:
+	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
+
+migrate: $(GOOSE)
+	"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" up
+
+migrate-down: $(GOOSE)
+	"$(GOOSE)" -dir "$(GOOSE_DIR)" postgres "$(DATABASE_URL)" down
+
+sqlc: $(SQLC)
+	@if [ -f "$(SQLC_CONFIG)" ]; then \
+		"$(SQLC)" generate -f "$(SQLC_CONFIG)"; \
+	else \
+		echo "sqlc config not present yet; skipping"; \
+	fi
+
+sqlc-verify: sqlc
+	@if [ -f "$(SQLC_CONFIG)" ]; then \
+		status="$$(git status --short -- backend/internal/db backend/sqlc)"; \
+		if [ -n "$$status" ]; then \
+			echo "$$status"; \
+			echo "sqlc output is stale; run make sqlc"; \
+			exit 1; \
+		fi; \
+	fi
+
+run-api:
+	@if [ -f backend/cmd/api/main.go ]; then \
+		go run ./backend/cmd/api; \
+	else \
+		echo "backend/cmd/api/main.go not present yet; skipping until M2"; \
+	fi
+
+run-worker:
+	@if [ -f backend/cmd/worker/main.go ]; then \
+		go run ./backend/cmd/worker; \
+	else \
+		echo "backend/cmd/worker/main.go not present yet; skipping until M2"; \
+	fi
+
+test:
+	go test ./...
+
+lint: $(GOLANGCI_LINT)
+	"$(GOLANGCI_LINT)" run ./...
+
+fmt:
+	gofmt -w $(GO_FILES)
+
+fmt-check:
+	@files="$$(gofmt -l $(GO_FILES))"; \
+	if [ -n "$$files" ]; then \
+		echo "gofmt needed:"; \
+		echo "$$files"; \
+		exit 1; \
+	fi
+
+tidy:
+	go mod tidy
+
+ci: fmt-check lint sqlc-verify test
+
+tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT)
+
+$(BIN_DIR):
+	mkdir -p "$(BIN_DIR)"
+
+$(GOOSE): go.mod backend/tools.go | $(BIN_DIR)
+	GOBIN="$(BIN_ABS)" go install $(GOOSE_CMD)@$(GOOSE_VERSION)
+
+$(SQLC): go.mod backend/tools.go | $(BIN_DIR)
+	GOBIN="$(BIN_ABS)" go install $(SQLC_CMD)@$(SQLC_VERSION)
+
+$(GOLANGCI_LINT): go.mod backend/tools.go | $(BIN_DIR)
+	GOBIN="$(BIN_ABS)" go install $(GOLANGCI_LINT_CMD)@$(GOLANGCI_LINT_VERSION)
