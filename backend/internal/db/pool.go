@@ -27,11 +27,11 @@ func Open(ctx context.Context, databaseURL string) (*DB, error) {
 		return nil, err
 	}
 
-	return New(pool), nil
+	return NewDB(pool), nil
 }
 
-// New wraps an existing pgx pool.
-func New(pool *pgxpool.Pool) *DB {
+// NewDB wraps an existing pgx pool.
+func NewDB(pool *pgxpool.Pool) *DB {
 	return &DB{pool: pool}
 }
 
