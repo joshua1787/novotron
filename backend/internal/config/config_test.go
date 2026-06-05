@@ -59,6 +59,12 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	if cfg.Auth.JWTSecret != "test-secret-with-enough-entropy-for-local-use" {
 		t.Fatal("Auth.JWTSecret was not populated")
 	}
+	if cfg.AI.Provider != defaultAIProvider {
+		t.Fatalf("AI.Provider = %q, want %q", cfg.AI.Provider, defaultAIProvider)
+	}
+	if cfg.AI.Model != defaultAIModel {
+		t.Fatalf("AI.Model = %q, want %q", cfg.AI.Model, defaultAIModel)
+	}
 	if cfg.Log.Level != "debug" {
 		t.Fatalf("Log.Level = %q, want debug", cfg.Log.Level)
 	}
@@ -85,6 +91,57 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	}
 	if cfg.Log.Level != defaultLogLevel {
 		t.Fatalf("Log.Level = %q, want %q", cfg.Log.Level, defaultLogLevel)
+	}
+	if cfg.AI.Provider != defaultAIProvider {
+		t.Fatalf("AI.Provider = %q, want %q", cfg.AI.Provider, defaultAIProvider)
+	}
+	if cfg.AI.Model != defaultAIModel {
+		t.Fatalf("AI.Model = %q, want %q", cfg.AI.Model, defaultAIModel)
+	}
+}
+
+func TestLoadAnthropicProviderRequiresAPIKey(t *testing.T) {
+	_, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
+		"AI_PROVIDER":         "anthropic",
+	}))
+	if err == nil {
+		t.Fatal("load accepted anthropic provider without API key")
+	}
+	if !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
+		t.Fatalf("error = %q, want ANTHROPIC_API_KEY", err)
+	}
+}
+
+func TestLoadAnthropicProviderPopulatesConfig(t *testing.T) {
+	cfg, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
+		"AI_PROVIDER":         "anthropic",
+		"AI_MODEL":            "claude-test",
+		"ANTHROPIC_API_KEY":   "test-key",
+	}))
+	if err != nil {
+		t.Fatalf("load anthropic env: %v", err)
+	}
+
+	if cfg.AI.Provider != "anthropic" {
+		t.Fatalf("AI.Provider = %q, want anthropic", cfg.AI.Provider)
+	}
+	if cfg.AI.Model != "claude-test" {
+		t.Fatalf("AI.Model = %q, want claude-test", cfg.AI.Model)
+	}
+	if cfg.AI.AnthropicAPIKey != "test-key" {
+		t.Fatal("AI.AnthropicAPIKey was not populated")
 	}
 }
 

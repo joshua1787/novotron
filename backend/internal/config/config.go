@@ -11,6 +11,8 @@ const (
 	defaultEnvironment = "development"
 	defaultHTTPAddr    = ":8090"
 	defaultLogLevel    = "info"
+	defaultAIProvider  = "fake"
+	defaultAIModel     = "claude-3-5-haiku-latest"
 )
 
 // Config is the typed runtime configuration shared by backend processes.
@@ -20,6 +22,7 @@ type Config struct {
 	Database    DatabaseConfig
 	MinIO       MinIOConfig
 	Auth        AuthConfig
+	AI          AIConfig
 	Log         LogConfig
 }
 
@@ -44,6 +47,13 @@ type MinIOConfig struct {
 // AuthConfig contains authentication and token settings.
 type AuthConfig struct {
 	JWTSecret string
+}
+
+// AIConfig contains alert narration provider settings.
+type AIConfig struct {
+	Provider        string
+	Model           string
+	AnthropicAPIKey string
 }
 
 // LogConfig contains structured logging settings.
@@ -75,6 +85,11 @@ func load(lookup lookupFunc) (Config, error) {
 		},
 		Auth: AuthConfig{
 			JWTSecret: requiredString(lookup, "JWT_SECRET"),
+		},
+		AI: AIConfig{
+			Provider:        strings.ToLower(optionalString(lookup, "AI_PROVIDER", defaultAIProvider)),
+			Model:           optionalString(lookup, "AI_MODEL", defaultAIModel),
+			AnthropicAPIKey: requiredString(lookup, "ANTHROPIC_API_KEY"),
 		},
 		Log: LogConfig{
 			Level: optionalString(lookup, "LOG_LEVEL", defaultLogLevel),
@@ -117,6 +132,21 @@ func validate(cfg Config) error {
 	}
 	if cfg.Log.Level == "" {
 		return fmt.Errorf("config validation failed: LOG_LEVEL must not be empty")
+	}
+	if cfg.AI.Provider == "" {
+		return fmt.Errorf("config validation failed: AI_PROVIDER must not be empty")
+	}
+	if cfg.AI.Model == "" {
+		return fmt.Errorf("config validation failed: AI_MODEL must not be empty")
+	}
+	switch cfg.AI.Provider {
+	case "fake":
+	case "anthropic":
+		if cfg.AI.AnthropicAPIKey == "" {
+			return fmt.Errorf("config validation failed: ANTHROPIC_API_KEY is required when AI_PROVIDER=anthropic")
+		}
+	default:
+		return fmt.Errorf("config validation failed: AI_PROVIDER must be fake or anthropic")
 	}
 
 	return nil
