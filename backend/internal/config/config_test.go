@@ -1,0 +1,91 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLoadMissingRequiredEnvReturnsClearError(t *testing.T) {
+	_, err := load(mapLookup(nil))
+	if err == nil {
+		t.Fatal("load missing env: expected error")
+	}
+
+	message := err.Error()
+	for _, name := range []string{"DATABASE_URL", "APP_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
+		if !strings.Contains(message, name) {
+			t.Fatalf("error %q does not mention missing env %s", message, name)
+		}
+	}
+}
+
+func TestLoadValidEnvPopulatesConfig(t *testing.T) {
+	cfg, err := load(mapLookup(map[string]string{
+		"ENVIRONMENT":      "test",
+		"HTTP_ADDR":        ":9090",
+		"DATABASE_URL":     "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL": "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":   "http://localhost:9000",
+		"MINIO_BUCKET":     "novotron-test",
+		"JWT_SECRET":       "test-secret-with-enough-entropy-for-local-use",
+		"LOG_LEVEL":        "debug",
+	}))
+	if err != nil {
+		t.Fatalf("load valid env: %v", err)
+	}
+
+	if cfg.Environment != "test" {
+		t.Fatalf("Environment = %q, want test", cfg.Environment)
+	}
+	if cfg.HTTP.Addr != ":9090" {
+		t.Fatalf("HTTP.Addr = %q, want :9090", cfg.HTTP.Addr)
+	}
+	if cfg.Database.URL == "" {
+		t.Fatal("Database.URL is empty")
+	}
+	if cfg.Database.AppURL == "" {
+		t.Fatal("Database.AppURL is empty")
+	}
+	if cfg.MinIO.Endpoint != "http://localhost:9000" {
+		t.Fatalf("MinIO.Endpoint = %q, want http://localhost:9000", cfg.MinIO.Endpoint)
+	}
+	if cfg.MinIO.Bucket != "novotron-test" {
+		t.Fatalf("MinIO.Bucket = %q, want novotron-test", cfg.MinIO.Bucket)
+	}
+	if cfg.Auth.JWTSecret != "test-secret-with-enough-entropy-for-local-use" {
+		t.Fatal("Auth.JWTSecret was not populated")
+	}
+	if cfg.Log.Level != "debug" {
+		t.Fatalf("Log.Level = %q, want debug", cfg.Log.Level)
+	}
+}
+
+func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
+	cfg, err := load(mapLookup(map[string]string{
+		"DATABASE_URL":     "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL": "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":   "http://localhost:9000",
+		"MINIO_BUCKET":     "novotron-test",
+		"JWT_SECRET":       "test-secret-with-enough-entropy-for-local-use",
+	}))
+	if err != nil {
+		t.Fatalf("load env with defaults: %v", err)
+	}
+
+	if cfg.Environment != defaultEnvironment {
+		t.Fatalf("Environment = %q, want %q", cfg.Environment, defaultEnvironment)
+	}
+	if cfg.HTTP.Addr != defaultHTTPAddr {
+		t.Fatalf("HTTP.Addr = %q, want %q", cfg.HTTP.Addr, defaultHTTPAddr)
+	}
+	if cfg.Log.Level != defaultLogLevel {
+		t.Fatalf("Log.Level = %q, want %q", cfg.Log.Level, defaultLogLevel)
+	}
+}
+
+func mapLookup(values map[string]string) lookupFunc {
+	return func(key string) (string, bool) {
+		value, ok := values[key]
+		return value, ok
+	}
+}
