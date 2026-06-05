@@ -49,6 +49,14 @@ func TestDefaultRegistryCanRegisterAlertGenerator(t *testing.T) {
 	}
 }
 
+func TestDefaultRegistryCanRegisterAlertNarrationWorker(t *testing.T) {
+	registry := registerAlertNarrationWorker(defaultRegistry(), alerts.NewNarrationWorker(nil, nil))
+
+	if _, ok := registry[alerts.NarrateAlertsJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", alerts.NarrateAlertsJobKind)
+	}
+}
+
 func TestDefaultRegistryCanRegisterPrecisionReviewer(t *testing.T) {
 	registry := registerPrecisionReviewer(defaultRegistry(), rules.NewPrecisionReviewer(nil))
 

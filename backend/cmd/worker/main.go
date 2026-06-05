@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"novotron/backend/internal/ai"
 	"novotron/backend/internal/alerts"
 	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
@@ -92,6 +93,21 @@ func registerAlertGenerator(registry Registry, generator *alerts.Generator) Regi
 
 	registry[alerts.GenerateAlertsJobKind] = func(ctx context.Context, job Job) error {
 		return generator.HandleJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
+func registerAlertNarrationWorker(registry Registry, worker *alerts.NarrationWorker) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if worker == nil {
+		return registry
+	}
+
+	registry[alerts.NarrateAlertsJobKind] = func(ctx context.Context, job Job) error {
+		return worker.HandleJob(ctx, job.Payload)
 	}
 
 	return registry
@@ -190,9 +206,19 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	defer appDB.Close()
 
+	narrator, err := ai.NewNarrator(ai.Config{
+		Provider:        cfg.AI.Provider,
+		Model:           cfg.AI.Model,
+		AnthropicAPIKey: cfg.AI.AnthropicAPIKey,
+	})
+	if err != nil {
+		return err
+	}
+
 	registry := defaultRegistry(billing.NewProjector(appDB))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
-	registerAlertGenerator(registry, alerts.NewGenerator(appDB, rules.NewEngine(appDB)))
+	registerAlertGenerator(registry, alerts.NewGeneratorWithNarrator(appDB, rules.NewEngine(appDB), narrator))
+	registerAlertNarrationWorker(registry, alerts.NewNarrationWorker(appDB, narrator))
 	registerPrecisionReviewer(registry, rules.NewPrecisionReviewer(appDB))
 	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
 
