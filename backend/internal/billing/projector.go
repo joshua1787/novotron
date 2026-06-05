@@ -132,6 +132,7 @@ type billProjection struct {
 	ValueBeforeMinor int64
 	ValueAfterMinor  int64
 	EditedAfterPay   bool
+	Reversed         bool
 	PlaceOfSupply    string
 	GSTINBuyer       sql.NullString
 	CreatedAt        time.Time
@@ -349,6 +350,22 @@ func applyBillEvent(state *billProjection, event eventRow) error {
 	case EventBillCancelled:
 		state.Status = "CANCELLED"
 		state.CancelledAt = sql.NullTime{Time: event.ClientTS, Valid: true}
+	case EventBillReversed:
+		var payload billReversedPayload
+		if err := decodePayload(event.Payload, &payload); err != nil {
+			return err
+		}
+		if firstNonEmpty(payload.BillID, nullableString(event.BillID)) != state.BillID {
+			return fmt.Errorf("reversal bill_id does not match opened bill")
+		}
+		if strings.TrimSpace(payload.OriginalEventID) == "" {
+			return fmt.Errorf("reversal original_event_id is required")
+		}
+		state.Status = "CANCELLED"
+		state.CancelledAt = sql.NullTime{Time: event.ClientTS, Valid: true}
+		state.DiscountMinor = state.GrossMinor
+		state.Payments = map[string]paymentProjection{}
+		state.Reversed = true
 	default:
 		return fmt.Errorf("unsupported bill event type %q", event.Type)
 	}

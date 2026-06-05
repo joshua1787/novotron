@@ -195,6 +195,9 @@ func (s *CommandService) AddLine(ctx context.Context, actor CommandActor, comman
 		if state.Status == "CANCELLED" {
 			return fmt.Errorf("cancelled bill cannot be edited")
 		}
+		if state.Reversed {
+			return fmt.Errorf("reversed bill cannot be edited")
+		}
 		item, err := loadMenuItem(txCtx, tx, prepared.OrgID, prepared.OutletID, command.MenuItemID)
 		if err != nil {
 			return err
@@ -257,6 +260,9 @@ func (s *CommandService) VoidLine(ctx context.Context, actor CommandActor, comma
 		if err != nil {
 			return err
 		}
+		if state.Reversed {
+			return fmt.Errorf("reversed bill cannot be edited")
+		}
 		lineID := strings.TrimSpace(command.LineID)
 		if lineID == "" {
 			return fmt.Errorf("line id is required")
@@ -282,6 +288,9 @@ func (s *CommandService) ApplyDiscount(ctx context.Context, actor CommandActor, 
 		state, err := requireBillState(txCtx, tx, command.BillID)
 		if err != nil {
 			return err
+		}
+		if state.Reversed {
+			return fmt.Errorf("reversed bill cannot be edited")
 		}
 		if command.DiscountMinor < 0 {
 			return fmt.Errorf("discount must be non-negative")
@@ -310,6 +319,9 @@ func (s *CommandService) TakePayment(ctx context.Context, actor CommandActor, co
 		state, err := requireBillState(txCtx, tx, command.BillID)
 		if err != nil {
 			return err
+		}
+		if state.Reversed {
+			return fmt.Errorf("reversed bill cannot be paid")
 		}
 		if state.Status == "PAID" {
 			return fmt.Errorf("bill is already paid")
@@ -354,6 +366,9 @@ func (s *CommandService) Cancel(ctx context.Context, actor CommandActor, command
 		if err != nil {
 			return err
 		}
+		if state.Reversed {
+			return fmt.Errorf("bill is already reversed")
+		}
 		if state.Status == "CANCELLED" {
 			return fmt.Errorf("bill is already cancelled")
 		}
@@ -382,12 +397,22 @@ func (s *CommandService) Reverse(ctx context.Context, actor CommandActor, comman
 		if err != nil {
 			return err
 		}
+		if state.Reversed {
+			return fmt.Errorf("bill is already reversed")
+		}
 		if state.Status != "PAID" {
 			return fmt.Errorf("only paid bills can be reversed")
 		}
+		originalEventID := strings.TrimSpace(command.OriginalEventID)
+		if originalEventID == "" {
+			return fmt.Errorf("original event id is required")
+		}
+		if err := requireOriginalPaymentEvent(txCtx, tx, state.BillID, originalEventID); err != nil {
+			return err
+		}
 		payload := billReversedPayload{
 			BillID:          state.BillID,
-			OriginalEventID: strings.TrimSpace(command.OriginalEventID),
+			OriginalEventID: originalEventID,
 			Reason:          strings.TrimSpace(command.Reason),
 		}
 		emitted, err = appendBillingEvent(txCtx, tx, prepared, command.CommandMeta, EventBillReversed, state.BillID, payload)
@@ -506,6 +531,37 @@ func billHasEvents(ctx context.Context, tx pgx.Tx, billID string) (bool, error) 
 	}
 
 	return exists, nil
+}
+
+func requireOriginalPaymentEvent(ctx context.Context, tx pgx.Tx, billID string, eventID string) error {
+	billID = strings.TrimSpace(billID)
+	eventID = strings.TrimSpace(eventID)
+	if billID == "" || eventID == "" {
+		return fmt.Errorf("bill id and original event id are required")
+	}
+
+	var eventType string
+	err := tx.QueryRow(ctx, `
+		SELECT type
+		FROM events
+		WHERE event_id = $1::uuid
+			AND (
+				bill_id = $2::uuid
+				OR payload->>'bill_id' = $2::text
+			)
+		LIMIT 1
+	`, eventID, billID).Scan(&eventType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("original event does not exist")
+	}
+	if err != nil {
+		return fmt.Errorf("load original reversal event: %w", err)
+	}
+	if strings.ToUpper(strings.TrimSpace(eventType)) != EventPaymentTaken {
+		return fmt.Errorf("original event must be PAYMENT_TAKEN")
+	}
+
+	return nil
 }
 
 func outletPlaceOfSupply(ctx context.Context, tx pgx.Tx, orgID string, outletID string) (string, error) {

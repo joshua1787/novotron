@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -121,6 +122,123 @@ func TestBillingCommandsEmitEventsThatProjectWithGST(t *testing.T) {
 	}
 }
 
+func TestBillingReverseRequiresManagerRole(t *testing.T) {
+	ctx, adminConn, appDB := openBillingCommandTestDB(t)
+	defer appDB.Close()
+	defer closeBillingCommandAdmin(t, adminConn)
+
+	fixture := seedBillingProjectionFixture(t, ctx, adminConn)
+	seedBillingCommandMenuItem(t, ctx, adminConn, fixture, 1000)
+
+	service := NewCommandService(appDB)
+	actor := billingCommandActor(fixture)
+	if _, err := service.Open(ctx, actor, OpenCommand{
+		CommandMeta:   billingCommandMeta(t, 1),
+		BillID:        fixture.BillID,
+		BillNumber:    "BC-REV-WAITER-001",
+		PlaceOfSupply: "KA",
+	}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := service.AddLine(ctx, actor, AddLineCommand{
+		CommandMeta: billingCommandMeta(t, 2),
+		BillID:      fixture.BillID,
+		LineID:      fixture.LineOneID,
+		MenuItemID:  fixture.MenuItemID,
+		QtyMillis:   1000,
+		GSTRate:     tax.RateBPS(500),
+	}); err != nil {
+		t.Fatalf("AddLine: %v", err)
+	}
+	paymentEvent, err := service.TakePayment(ctx, actor, TakePaymentCommand{
+		CommandMeta: billingCommandMeta(t, 3),
+		BillID:      fixture.BillID,
+		PaymentID:   fixture.PaymentID,
+		Mode:        "cash",
+		AmountMinor: 1050,
+		Settled:     true,
+	})
+	if err != nil {
+		t.Fatalf("TakePayment: %v", err)
+	}
+
+	_, err = service.Reverse(ctx, actor, ReverseCommand{
+		CommandMeta:     billingCommandMeta(t, 4),
+		BillID:          fixture.BillID,
+		OriginalEventID: paymentEvent.EventID,
+		Reason:          "customer refund",
+	})
+	if !errors.Is(err, ErrManagerRequired) {
+		t.Fatalf("Reverse error = %v, want ErrManagerRequired", err)
+	}
+}
+
+func TestBillingReverseProjectsNetZeroAndKeepsOriginalPaymentEvent(t *testing.T) {
+	ctx, adminConn, appDB := openBillingCommandTestDB(t)
+	defer appDB.Close()
+	defer closeBillingCommandAdmin(t, adminConn)
+
+	fixture := seedBillingProjectionFixture(t, ctx, adminConn)
+	seedBillingCommandStaffRole(t, ctx, adminConn, fixture, "MANAGER")
+	seedBillingCommandMenuItem(t, ctx, adminConn, fixture, 1000)
+
+	service := NewCommandService(appDB)
+	actor := billingCommandActor(fixture)
+	if _, err := service.Open(ctx, actor, OpenCommand{
+		CommandMeta:   billingCommandMeta(t, 1),
+		BillID:        fixture.BillID,
+		BillNumber:    "BC-REV-001",
+		PlaceOfSupply: "KA",
+	}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := service.AddLine(ctx, actor, AddLineCommand{
+		CommandMeta: billingCommandMeta(t, 2),
+		BillID:      fixture.BillID,
+		LineID:      fixture.LineOneID,
+		MenuItemID:  fixture.MenuItemID,
+		QtyMillis:   1000,
+		GSTRate:     tax.RateBPS(500),
+	}); err != nil {
+		t.Fatalf("AddLine: %v", err)
+	}
+	paymentEvent, err := service.TakePayment(ctx, actor, TakePaymentCommand{
+		CommandMeta: billingCommandMeta(t, 3),
+		BillID:      fixture.BillID,
+		PaymentID:   fixture.PaymentID,
+		Mode:        "cash",
+		AmountMinor: 1050,
+		Settled:     true,
+	})
+	if err != nil {
+		t.Fatalf("TakePayment: %v", err)
+	}
+	reversalEvent, err := service.Reverse(ctx, actor, ReverseCommand{
+		CommandMeta:     billingCommandMeta(t, 4),
+		BillID:          fixture.BillID,
+		OriginalEventID: paymentEvent.EventID,
+		Reason:          "customer refund",
+	})
+	if err != nil {
+		t.Fatalf("Reverse: %v", err)
+	}
+
+	projector := NewProjector(appDB)
+	if err := projector.ProjectBill(ctx, fixture.OrgID, fixture.BillID); err != nil {
+		t.Fatalf("ProjectBill: %v", err)
+	}
+
+	assertBillingReverseProjection(t, ctx, adminConn, fixture)
+	assertBillingCommandEventTypes(t, ctx, adminConn, fixture, []string{
+		EventBillOpened,
+		EventLineAdded,
+		EventPaymentTaken,
+		EventBillReversed,
+	})
+	assertBillingOriginalPaymentEvent(t, ctx, adminConn, fixture, paymentEvent.EventID, 1050)
+	assertBillingReversalEventLink(t, ctx, adminConn, reversalEvent.EventID, paymentEvent.EventID, fixture.BillID)
+}
+
 func openBillingCommandTestDB(t *testing.T) (context.Context, *sql.DB, *db.DB) {
 	t.Helper()
 
@@ -204,6 +322,17 @@ func seedBillingCommandMenuItem(t *testing.T, ctx context.Context, conn *sql.DB,
 	`, fixture.MenuItemID, fixture.OrgID, fixture.OutletID, priceMinor)
 }
 
+func seedBillingCommandStaffRole(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, role string) {
+	t.Helper()
+
+	execBillingProjectionSQL(t, ctx, conn, `
+		UPDATE staff
+		SET role = $1
+		WHERE org_id = $2
+			AND id = $3
+	`, role, fixture.OrgID, fixture.StaffID)
+}
+
 func billingCommandActor(fixture billingProjectionFixture) CommandActor {
 	return CommandActor{
 		OrgID:    fixture.OrgID,
@@ -258,6 +387,37 @@ func assertBillingCommandProjection(t *testing.T, ctx context.Context, conn *sql
 	}
 }
 
+func assertBillingReverseProjection(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture) {
+	t.Helper()
+
+	var status string
+	var paymentMode sql.NullString
+	var grossMinor, discountMinor, netMinor int64
+	if err := conn.QueryRowContext(ctx, `
+		SELECT status, payment_mode, gross_minor, discount_minor, net_minor
+		FROM bills
+		WHERE id = $1
+	`, fixture.BillID).Scan(&status, &paymentMode, &grossMinor, &discountMinor, &netMinor); err != nil {
+		t.Fatalf("load reversed projected bill: %v", err)
+	}
+	if status != "CANCELLED" {
+		t.Fatalf("bill status = %q, want CANCELLED", status)
+	}
+	if paymentMode.Valid {
+		t.Fatalf("payment mode = %q, want NULL", paymentMode.String)
+	}
+	if grossMinor != 1050 || discountMinor != 1050 || netMinor != 0 {
+		t.Fatalf("reversed totals = gross %d discount %d net %d, want 1050/1050/0", grossMinor, discountMinor, netMinor)
+	}
+
+	if count := countBillingProjectionRows(t, ctx, conn, `SELECT count(*) FROM bill_lines WHERE bill_id = $1`, fixture.BillID); count != 1 {
+		t.Fatalf("reversed projected bill lines = %d, want 1", count)
+	}
+	if count := countBillingProjectionRows(t, ctx, conn, `SELECT count(*) FROM payments WHERE bill_id = $1`, fixture.BillID); count != 0 {
+		t.Fatalf("reversed projected payments = %d, want 0", count)
+	}
+}
+
 func assertBillingCommandEventTypes(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, want []string) {
 	t.Helper()
 
@@ -294,5 +454,58 @@ func assertBillingCommandEventTypes(t *testing.T, ctx context.Context, conn *sql
 		if got[index] != want[index] {
 			t.Fatalf("event types = %v, want %v", got, want)
 		}
+	}
+}
+
+func assertBillingOriginalPaymentEvent(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, eventID string, amountMinor int64) {
+	t.Helper()
+
+	var eventType, billID string
+	var payloadBytes []byte
+	if err := conn.QueryRowContext(ctx, `
+		SELECT type, bill_id::text, payload
+		FROM events
+		WHERE event_id = $1
+	`, eventID).Scan(&eventType, &billID, &payloadBytes); err != nil {
+		t.Fatalf("load original command payment event: %v", err)
+	}
+	if eventType != EventPaymentTaken {
+		t.Fatalf("payment event type = %q, want %q", eventType, EventPaymentTaken)
+	}
+	if billID != fixture.BillID {
+		t.Fatalf("payment event bill_id = %q, want %q", billID, fixture.BillID)
+	}
+
+	var payload paymentTakenPayload
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatalf("decode original command payment payload: %v", err)
+	}
+	if payload.BillID != fixture.BillID || payload.PaymentID != fixture.PaymentID || payload.Mode != "CASH" || payload.AmountMinor != amountMinor || !payload.Settled {
+		t.Fatalf("payment payload changed: %+v", payload)
+	}
+}
+
+func assertBillingReversalEventLink(t *testing.T, ctx context.Context, conn *sql.DB, reversalEventID string, originalEventID string, billID string) {
+	t.Helper()
+
+	var eventType string
+	var payloadBytes []byte
+	if err := conn.QueryRowContext(ctx, `
+		SELECT type, payload
+		FROM events
+		WHERE event_id = $1
+	`, reversalEventID).Scan(&eventType, &payloadBytes); err != nil {
+		t.Fatalf("load reversal event: %v", err)
+	}
+	if eventType != EventBillReversed {
+		t.Fatalf("reversal event type = %q, want %q", eventType, EventBillReversed)
+	}
+
+	var payload billReversedPayload
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatalf("decode reversal payload: %v", err)
+	}
+	if payload.BillID != billID || payload.OriginalEventID != originalEventID {
+		t.Fatalf("reversal payload = %+v, want bill_id %s original_event_id %s", payload, billID, originalEventID)
 	}
 }
