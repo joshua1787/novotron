@@ -474,6 +474,17 @@ func seedCatalogFixture(t *testing.T, ctx context.Context, conn *sql.DB) catalog
 func cleanupCatalogFixture(t *testing.T, ctx context.Context, conn *sql.DB, fixture catalogFixture) {
 	t.Helper()
 
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin catalog cleanup: %v", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL app.audit_maintenance = 'on'`); err != nil {
+		t.Fatalf("enable catalog audit cleanup: %v", err)
+	}
+
 	orgIDs := []string{fixture.OrgID, fixture.OtherOrgID}
 	for _, query := range []string{
 		`DELETE FROM audit_events WHERE org_id = ANY($1)`,
@@ -484,7 +495,12 @@ func cleanupCatalogFixture(t *testing.T, ctx context.Context, conn *sql.DB, fixt
 		`DELETE FROM outlets WHERE org_id = ANY($1)`,
 		`DELETE FROM organizations WHERE id = ANY($1)`,
 	} {
-		execCatalogSQL(t, ctx, conn, query, orgIDs)
+		if _, err := tx.ExecContext(ctx, query, orgIDs); err != nil {
+			t.Fatalf("execute catalog cleanup SQL: %v", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit catalog cleanup: %v", err)
 	}
 }
 

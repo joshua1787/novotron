@@ -1438,6 +1438,7 @@ func writeCatalogServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidRequest):
 		writeCatalogError(w, http.StatusBadRequest, "invalid catalog request")
 	default:
+		slog.Default().Error("catalog service failed", "error", err)
 		writeCatalogError(w, http.StatusInternalServerError, "internal server error")
 	}
 }

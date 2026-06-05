@@ -275,6 +275,17 @@ func seedStaffLifecycleFixtures(t *testing.T, ctx context.Context, conn *sql.DB)
 func cleanupStaffLifecycleFixtures(t *testing.T, ctx context.Context, conn *sql.DB) {
 	t.Helper()
 
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin staff lifecycle cleanup: %v", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL app.audit_maintenance = 'on'`); err != nil {
+		t.Fatalf("enable staff lifecycle audit cleanup: %v", err)
+	}
+
 	for _, query := range []string{
 		`DELETE FROM audit_events WHERE org_id IN ('1d000000-0000-0000-0000-000000000001', '1d000000-0000-0000-0000-000000000002')`,
 		`DELETE FROM staff_outlet_history WHERE org_id IN ('1d000000-0000-0000-0000-000000000001', '1d000000-0000-0000-0000-000000000002')`,
@@ -283,7 +294,12 @@ func cleanupStaffLifecycleFixtures(t *testing.T, ctx context.Context, conn *sql.
 		`DELETE FROM outlets WHERE org_id IN ('1d000000-0000-0000-0000-000000000001', '1d000000-0000-0000-0000-000000000002')`,
 		`DELETE FROM organizations WHERE id IN ('1d000000-0000-0000-0000-000000000001', '1d000000-0000-0000-0000-000000000002')`,
 	} {
-		execStaffLifecycleSQL(t, ctx, conn, query)
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			t.Fatalf("execute staff lifecycle cleanup SQL: %v", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit staff lifecycle cleanup: %v", err)
 	}
 }
 

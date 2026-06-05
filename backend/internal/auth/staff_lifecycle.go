@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -835,6 +836,7 @@ func writeStaffLifecycleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidStaffRequest):
 		writeError(w, http.StatusBadRequest, "invalid staff request")
 	default:
+		slog.Default().Error("staff lifecycle service failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}
 }

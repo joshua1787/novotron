@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"novotron/backend/internal/audit"
 	"novotron/backend/internal/billing/tax"
 	"novotron/backend/internal/db"
 )
@@ -20,6 +21,10 @@ const (
 	billingCommandSchemaVersion = 1
 	qtyMillisPerUnit            = int64(1000)
 	maxInt64                    = int64(9223372036854775807)
+
+	billingDiscountAuditAction = "bill.discount_applied"
+	billingCancelAuditAction   = "bill.cancelled"
+	billingReverseAuditAction  = "bill.reversed"
 )
 
 var (
@@ -311,8 +316,14 @@ func (s *CommandService) ApplyDiscount(ctx context.Context, actor CommandActor, 
 		}
 		payload := discountAppliedPayload{BillID: state.BillID, DiscountMinor: command.DiscountMinor}
 		emitted, err = appendBillingEvent(txCtx, tx, prepared, command.CommandMeta, EventDiscountApplied, state.BillID, payload)
+		if err != nil {
+			return err
+		}
 
-		return err
+		after := state
+		after.DiscountMinor = command.DiscountMinor
+		recalculateBillTotals(&after)
+		return recordBillingAudit(txCtx, tx, prepared, emitted.EventID, billingDiscountAuditAction, state.BillID, billAuditSnapshotFromState(state, nil), billAuditSnapshotFromState(after, nil))
 	}); err != nil {
 		return EmittedEvent{}, err
 	}
@@ -385,8 +396,15 @@ func (s *CommandService) Cancel(ctx context.Context, actor CommandActor, command
 			"reason":  strings.TrimSpace(command.Reason),
 		}
 		emitted, err = appendBillingEvent(txCtx, tx, prepared, command.CommandMeta, EventBillCancelled, state.BillID, payload)
+		if err != nil {
+			return err
+		}
 
-		return err
+		after := state
+		after.Status = "CANCELLED"
+		return recordBillingAudit(txCtx, tx, prepared, emitted.EventID, billingCancelAuditAction, state.BillID, billAuditSnapshotFromState(state, nil), billAuditSnapshotFromState(after, map[string]any{
+			"reason": strings.TrimSpace(command.Reason),
+		}))
 	}); err != nil {
 		return EmittedEvent{}, err
 	}
@@ -424,8 +442,20 @@ func (s *CommandService) Reverse(ctx context.Context, actor CommandActor, comman
 			Reason:          strings.TrimSpace(command.Reason),
 		}
 		emitted, err = appendBillingEvent(txCtx, tx, prepared, command.CommandMeta, EventBillReversed, state.BillID, payload)
+		if err != nil {
+			return err
+		}
 
-		return err
+		after := state
+		after.Status = "CANCELLED"
+		after.DiscountMinor = state.GrossMinor
+		after.Payments = map[string]paymentProjection{}
+		after.Reversed = true
+		recalculateBillTotals(&after)
+		return recordBillingAudit(txCtx, tx, prepared, emitted.EventID, billingReverseAuditAction, state.BillID, billAuditSnapshotFromState(state, nil), billAuditSnapshotFromState(after, map[string]any{
+			"original_event_id": originalEventID,
+			"reason":            strings.TrimSpace(command.Reason),
+		}))
 	}); err != nil {
 		return EmittedEvent{}, err
 	}
@@ -848,6 +878,38 @@ func isManagerRole(role string) bool {
 	default:
 		return false
 	}
+}
+
+func recordBillingAudit(ctx context.Context, tx pgx.Tx, actor preparedActor, requestID string, action string, billID string, before any, after any) error {
+	return audit.Record(ctx, tx, audit.Event{
+		OrgID:         actor.OrgID,
+		ActorStaffID:  actor.StaffID,
+		ActorDeviceID: actor.DeviceID,
+		Action:        action,
+		TargetType:    "bill",
+		TargetID:      billID,
+		Before:        before,
+		After:         after,
+		RequestID:     requestID,
+	})
+}
+
+func billAuditSnapshotFromState(state billProjection, extra map[string]any) map[string]any {
+	snapshot := map[string]any{
+		"bill_id":        state.BillID,
+		"status":         state.Status,
+		"gross_minor":    state.GrossMinor,
+		"discount_minor": state.DiscountMinor,
+		"net_minor":      state.NetMinor,
+		"reversed":       state.Reversed,
+		"line_count":     len(state.Lines),
+		"payment_count":  len(state.Payments),
+	}
+	for key, value := range extra {
+		snapshot[key] = value
+	}
+
+	return snapshot
 }
 
 func ratePercent(rate tax.RateBPS) float64 {

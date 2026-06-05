@@ -32,16 +32,18 @@ type AlertEvidenceEvent struct {
 }
 
 type AuditEvent struct {
-	ID          pgtype.UUID
-	OrgID       pgtype.UUID
-	ActorUserID pgtype.UUID
-	Action      string
-	TargetType  string
-	TargetID    pgtype.UUID
-	Before      []byte
-	After       []byte
-	RequestID   string
-	CreatedAt   pgtype.Timestamptz
+	ID            pgtype.UUID
+	OrgID         pgtype.UUID
+	ActorUserID   pgtype.UUID
+	Action        string
+	TargetType    string
+	TargetID      pgtype.UUID
+	Before        []byte
+	After         []byte
+	RequestID     string
+	CreatedAt     pgtype.Timestamptz
+	ActorStaffID  pgtype.UUID
+	ActorDeviceID pgtype.UUID
 }
 
 type AuthLoginBucket struct {

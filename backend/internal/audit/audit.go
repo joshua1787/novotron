@@ -12,14 +12,16 @@ import (
 
 // Event is one immutable audit record.
 type Event struct {
-	OrgID       string
-	ActorUserID string
-	Action      string
-	TargetType  string
-	TargetID    string
-	Before      any
-	After       any
-	RequestID   string
+	OrgID         string
+	ActorUserID   string
+	ActorStaffID  string
+	ActorDeviceID string
+	Action        string
+	TargetType    string
+	TargetID      string
+	Before        any
+	After         any
+	RequestID     string
 }
 
 // Record inserts one immutable audit event using the caller's tenant-scoped tx.
@@ -45,6 +47,8 @@ func Record(ctx context.Context, tx pgx.Tx, event Event) error {
 		INSERT INTO audit_events (
 			org_id,
 			actor_user_id,
+			actor_staff_id,
+			actor_device_id,
 			action,
 			target_type,
 			target_id,
@@ -52,8 +56,8 @@ func Record(ctx context.Context, tx pgx.Tx, event Event) error {
 			after,
 			request_id
 		)
-		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7, $8)
-	`, normalized.OrgID, normalized.ActorUserID, normalized.Action, normalized.TargetType, normalized.TargetID, beforeJSON, afterJSON, normalized.RequestID); err != nil {
+		VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, $10)
+	`, normalized.OrgID, normalized.ActorUserID, normalized.ActorStaffID, normalized.ActorDeviceID, normalized.Action, normalized.TargetType, normalized.TargetID, beforeJSON, afterJSON, normalized.RequestID); err != nil {
 		return fmt.Errorf("insert audit event: %w", err)
 	}
 
@@ -63,6 +67,8 @@ func Record(ctx context.Context, tx pgx.Tx, event Event) error {
 func normalizeEvent(event Event) (Event, error) {
 	event.OrgID = strings.TrimSpace(event.OrgID)
 	event.ActorUserID = strings.TrimSpace(event.ActorUserID)
+	event.ActorStaffID = strings.TrimSpace(event.ActorStaffID)
+	event.ActorDeviceID = strings.TrimSpace(event.ActorDeviceID)
 	event.Action = strings.TrimSpace(event.Action)
 	event.TargetType = strings.TrimSpace(event.TargetType)
 	event.TargetID = strings.TrimSpace(event.TargetID)

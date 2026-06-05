@@ -82,11 +82,12 @@ func TestBillingCommandsEmitEventsThatProjectWithGST(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddLine: %v", err)
 	}
-	if _, err := service.ApplyDiscount(ctx, actor, ApplyDiscountCommand{
+	discountEvent, err := service.ApplyDiscount(ctx, actor, ApplyDiscountCommand{
 		CommandMeta:   billingCommandMeta(t, 3),
 		BillID:        fixture.BillID,
 		DiscountMinor: 50,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("ApplyDiscount: %v", err)
 	}
 	if _, err := service.TakePayment(ctx, actor, TakePaymentCommand{
@@ -120,6 +121,52 @@ func TestBillingCommandsEmitEventsThatProjectWithGST(t *testing.T) {
 	`, fixture.OrgID); count != 4 {
 		t.Fatalf("billing command outbox rows = %d, want 4", count)
 	}
+	assertBillingAuditMoney(t, ctx, adminConn, fixture, billingDiscountAuditAction, discountEvent.EventID, 0, 50, "DRAFT", "DRAFT")
+}
+
+func TestBillingCancelWritesAuditTrail(t *testing.T) {
+	ctx, adminConn, appDB := openBillingCommandTestDB(t)
+	defer appDB.Close()
+	defer closeBillingCommandAdmin(t, adminConn)
+
+	fixture := seedBillingProjectionFixture(t, ctx, adminConn)
+	seedBillingCommandMenuItem(t, ctx, adminConn, fixture, 1000)
+
+	service := NewCommandService(appDB)
+	actor := billingCommandActor(fixture)
+	if _, err := service.Open(ctx, actor, OpenCommand{
+		CommandMeta:   billingCommandMeta(t, 1),
+		BillID:        fixture.BillID,
+		BillNumber:    "BC-CANCEL-001",
+		PlaceOfSupply: "KA",
+	}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := service.AddLine(ctx, actor, AddLineCommand{
+		CommandMeta: billingCommandMeta(t, 2),
+		BillID:      fixture.BillID,
+		LineID:      fixture.LineOneID,
+		MenuItemID:  fixture.MenuItemID,
+		QtyMillis:   1000,
+		GSTRate:     tax.RateBPS(500),
+	}); err != nil {
+		t.Fatalf("AddLine: %v", err)
+	}
+	cancelEvent, err := service.Cancel(ctx, actor, CancelCommand{
+		CommandMeta: billingCommandMeta(t, 3),
+		BillID:      fixture.BillID,
+		Reason:      "customer changed order",
+	})
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+
+	assertBillingCommandEventTypes(t, ctx, adminConn, fixture, []string{
+		EventBillOpened,
+		EventLineAdded,
+		EventBillCancelled,
+	})
+	assertBillingAuditStatus(t, ctx, adminConn, fixture, billingCancelAuditAction, cancelEvent.EventID, "DRAFT", "CANCELLED")
 }
 
 func TestBillingReverseRequiresManagerRole(t *testing.T) {
@@ -237,6 +284,7 @@ func TestBillingReverseProjectsNetZeroAndKeepsOriginalPaymentEvent(t *testing.T)
 	})
 	assertBillingOriginalPaymentEvent(t, ctx, adminConn, fixture, paymentEvent.EventID, 1050)
 	assertBillingReversalEventLink(t, ctx, adminConn, reversalEvent.EventID, paymentEvent.EventID, fixture.BillID)
+	assertBillingAuditStatus(t, ctx, adminConn, fixture, billingReverseAuditAction, reversalEvent.EventID, "PAID", "CANCELLED")
 }
 
 func openBillingCommandTestDB(t *testing.T) (context.Context, *sql.DB, *db.DB) {
@@ -296,6 +344,14 @@ func billingCommandSchemaReady(t *testing.T, ctx context.Context, conn *sql.DB) 
 			AND to_regclass('public.outbox') IS NOT NULL
 			AND to_regclass('public.jobs') IS NOT NULL
 			AND to_regclass('public.menu_items') IS NOT NULL
+			AND to_regclass('public.audit_events') IS NOT NULL
+			AND EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_schema = 'public'
+					AND table_name = 'audit_events'
+					AND column_name = 'actor_staff_id'
+			)
 			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_app')
 	`).Scan(&migrated); err != nil {
 		t.Fatalf("check billing command schema state: %v", err)
@@ -507,5 +563,70 @@ func assertBillingReversalEventLink(t *testing.T, ctx context.Context, conn *sql
 	}
 	if payload.BillID != billID || payload.OriginalEventID != originalEventID {
 		t.Fatalf("reversal payload = %+v, want bill_id %s original_event_id %s", payload, billID, originalEventID)
+	}
+}
+
+func assertBillingAuditMoney(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, action string, requestID string, beforeDiscount int64, afterDiscount int64, beforeStatus string, afterStatus string) {
+	t.Helper()
+
+	var actorStaffID string
+	var actorDeviceID string
+	var gotBeforeStatus string
+	var gotAfterStatus string
+	var gotBeforeDiscount int64
+	var gotAfterDiscount int64
+	if err := conn.QueryRowContext(ctx, `
+		SELECT
+			actor_staff_id::text,
+			actor_device_id::text,
+			before->>'status',
+			after->>'status',
+			(before->>'discount_minor')::bigint,
+			(after->>'discount_minor')::bigint
+		FROM audit_events
+		WHERE org_id = $1
+			AND action = $2
+			AND target_type = 'bill'
+			AND target_id = $3
+			AND request_id = $4
+	`, fixture.OrgID, action, fixture.BillID, requestID).Scan(&actorStaffID, &actorDeviceID, &gotBeforeStatus, &gotAfterStatus, &gotBeforeDiscount, &gotAfterDiscount); err != nil {
+		t.Fatalf("load billing audit money event: %v", err)
+	}
+	if actorStaffID != fixture.StaffID || actorDeviceID != fixture.DeviceID {
+		t.Fatalf("billing audit actor = staff %q device %q, want staff %q device %q", actorStaffID, actorDeviceID, fixture.StaffID, fixture.DeviceID)
+	}
+	if gotBeforeStatus != beforeStatus || gotAfterStatus != afterStatus || gotBeforeDiscount != beforeDiscount || gotAfterDiscount != afterDiscount {
+		t.Fatalf("billing audit transition = status %s->%s discount %d->%d, want status %s->%s discount %d->%d",
+			gotBeforeStatus, gotAfterStatus, gotBeforeDiscount, gotAfterDiscount, beforeStatus, afterStatus, beforeDiscount, afterDiscount)
+	}
+}
+
+func assertBillingAuditStatus(t *testing.T, ctx context.Context, conn *sql.DB, fixture billingProjectionFixture, action string, requestID string, beforeStatus string, afterStatus string) {
+	t.Helper()
+
+	var actorStaffID string
+	var actorDeviceID string
+	var gotBeforeStatus string
+	var gotAfterStatus string
+	if err := conn.QueryRowContext(ctx, `
+		SELECT
+			actor_staff_id::text,
+			actor_device_id::text,
+			before->>'status',
+			after->>'status'
+		FROM audit_events
+		WHERE org_id = $1
+			AND action = $2
+			AND target_type = 'bill'
+			AND target_id = $3
+			AND request_id = $4
+	`, fixture.OrgID, action, fixture.BillID, requestID).Scan(&actorStaffID, &actorDeviceID, &gotBeforeStatus, &gotAfterStatus); err != nil {
+		t.Fatalf("load billing audit status event: %v", err)
+	}
+	if actorStaffID != fixture.StaffID || actorDeviceID != fixture.DeviceID {
+		t.Fatalf("billing audit actor = staff %q device %q, want staff %q device %q", actorStaffID, actorDeviceID, fixture.StaffID, fixture.DeviceID)
+	}
+	if gotBeforeStatus != beforeStatus || gotAfterStatus != afterStatus {
+		t.Fatalf("billing audit status transition = %s -> %s, want %s -> %s", gotBeforeStatus, gotAfterStatus, beforeStatus, afterStatus)
 	}
 }
