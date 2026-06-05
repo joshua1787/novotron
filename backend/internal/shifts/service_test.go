@@ -93,14 +93,16 @@ func TestShiftSessionOpenBillsCloseAttributesBills(t *testing.T) {
 		t.Fatalf("Project bill: %v", err)
 	}
 
+	countedCashMinor := int64(1050)
 	closed, err := shiftService.Close(ctx, fixture.devicePrincipal(), fixture.staffPrincipal(), CloseCommand{
 		CommandMeta: CommandMeta{
 			EventID:  randomShiftTestUUID(t),
 			LocalSeq: 5,
 			ClientTS: time.Date(2026, time.June, 6, 17, 0, 0, 0, time.UTC),
 		},
-		ShiftSessionID: fixture.ShiftSessionID,
-		ClosedAt:       time.Date(2026, time.June, 6, 17, 0, 0, 0, time.UTC),
+		ShiftSessionID:   fixture.ShiftSessionID,
+		ClosedAt:         time.Date(2026, time.June, 6, 17, 0, 0, 0, time.UTC),
+		CountedCashMinor: &countedCashMinor,
 	})
 	if err != nil {
 		t.Fatalf("Close shift: %v", err)
@@ -108,6 +110,7 @@ func TestShiftSessionOpenBillsCloseAttributesBills(t *testing.T) {
 	if closed.Status != "CLOSED" || closed.ClosedAt == nil {
 		t.Fatalf("closed shift = %+v, want closed timestamp", closed)
 	}
+	assertShiftCashFields(t, closed, 1050, 1050, 0)
 
 	assertShiftBillAttribution(t, ctx, adminConn, fixture)
 	assertShiftEventTypes(t, ctx, adminConn, fixture, []string{
@@ -117,6 +120,32 @@ func TestShiftSessionOpenBillsCloseAttributesBills(t *testing.T) {
 		billing.EventPaymentTaken,
 		EventShiftClosed,
 	})
+}
+
+func TestShiftSessionCashShortfallEmitsVarianceSignal(t *testing.T) {
+	ctx, adminConn, appDB := openShiftTestDB(t)
+	defer appDB.Close()
+	defer closeShiftAdmin(t, adminConn)
+
+	fixture := seedShiftFixture(t, ctx, adminConn)
+	openShiftAndProjectCashPayment(t, ctx, appDB, fixture, "SHIFT-CASH-001")
+
+	countedCashMinor := int64(900)
+	closed, err := NewService(appDB).Close(ctx, fixture.devicePrincipal(), fixture.staffPrincipal(), CloseCommand{
+		CommandMeta: CommandMeta{
+			EventID:  randomShiftTestUUID(t),
+			LocalSeq: 5,
+			ClientTS: time.Date(2026, time.June, 6, 17, 0, 0, 0, time.UTC),
+		},
+		ShiftSessionID:   fixture.ShiftSessionID,
+		ClosedAt:         time.Date(2026, time.June, 6, 17, 0, 0, 0, time.UTC),
+		CountedCashMinor: &countedCashMinor,
+	})
+	if err != nil {
+		t.Fatalf("Close shift with shortfall: %v", err)
+	}
+	assertShiftCashFields(t, closed, 900, 1050, -150)
+	assertCashVarianceSignal(t, ctx, adminConn, fixture, 900, 1050, -150)
 }
 
 type shiftFixture struct {
@@ -261,6 +290,75 @@ func seedShiftFixture(t *testing.T, ctx context.Context, conn *sql.DB) shiftFixt
 	return fixture
 }
 
+func openShiftAndProjectCashPayment(t *testing.T, ctx context.Context, appDB *db.DB, fixture shiftFixture, billNumber string) {
+	t.Helper()
+
+	shiftService := NewService(appDB)
+	if _, err := shiftService.Open(ctx, fixture.devicePrincipal(), fixture.staffPrincipal(), OpenCommand{
+		CommandMeta: CommandMeta{
+			EventID:  randomShiftTestUUID(t),
+			LocalSeq: 1,
+			ClientTS: time.Date(2026, time.June, 6, 9, 0, 0, 0, time.UTC),
+		},
+		ShiftSessionID: fixture.ShiftSessionID,
+		OpenedAt:       time.Date(2026, time.June, 6, 9, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Open shift: %v", err)
+	}
+
+	billingService := billing.NewCommandService(appDB)
+	billingActor := billing.CommandActor{
+		OrgID:    fixture.OrgID,
+		OutletID: fixture.OutletID,
+		DeviceID: fixture.DeviceID,
+		StaffID:  fixture.StaffID,
+	}
+	if _, err := billingService.Open(ctx, billingActor, billing.OpenCommand{
+		CommandMeta: billing.CommandMeta{
+			EventID:  randomShiftTestUUID(t),
+			LocalSeq: 2,
+			ClientTS: time.Date(2026, time.June, 6, 9, 1, 0, 0, time.UTC),
+		},
+		BillID:         fixture.BillID,
+		BillNumber:     billNumber,
+		ShiftSessionID: fixture.ShiftSessionID,
+		PlaceOfSupply:  "KA",
+	}); err != nil {
+		t.Fatalf("Open bill: %v", err)
+	}
+	if _, err := billingService.AddLine(ctx, billingActor, billing.AddLineCommand{
+		CommandMeta: billing.CommandMeta{
+			EventID:  randomShiftTestUUID(t),
+			LocalSeq: 3,
+			ClientTS: time.Date(2026, time.June, 6, 9, 2, 0, 0, time.UTC),
+		},
+		BillID:     fixture.BillID,
+		LineID:     fixture.LineID,
+		MenuItemID: fixture.MenuItemID,
+		QtyMillis:  1000,
+		GSTRate:    tax.RateBPS(500),
+	}); err != nil {
+		t.Fatalf("Add line: %v", err)
+	}
+	if _, err := billingService.TakePayment(ctx, billingActor, billing.TakePaymentCommand{
+		CommandMeta: billing.CommandMeta{
+			EventID:  randomShiftTestUUID(t),
+			LocalSeq: 4,
+			ClientTS: time.Date(2026, time.June, 6, 9, 3, 0, 0, time.UTC),
+		},
+		BillID:      fixture.BillID,
+		PaymentID:   fixture.PaymentID,
+		Mode:        "cash",
+		AmountMinor: 1050,
+		Settled:     true,
+	}); err != nil {
+		t.Fatalf("Take payment: %v", err)
+	}
+	if err := billing.NewProjector(appDB).ProjectBill(ctx, fixture.OrgID, fixture.BillID); err != nil {
+		t.Fatalf("Project bill: %v", err)
+	}
+}
+
 func assertShiftBillAttribution(t *testing.T, ctx context.Context, conn *sql.DB, fixture shiftFixture) {
 	t.Helper()
 
@@ -287,6 +385,55 @@ func assertShiftBillAttribution(t *testing.T, ctx context.Context, conn *sql.DB,
 	}
 	if status != "CLOSED" || !closedAt.Valid {
 		t.Fatalf("shift status = %q closed_at valid = %v, want CLOSED/true", status, closedAt.Valid)
+	}
+}
+
+func assertShiftCashFields(t *testing.T, shift ShiftSession, countedCashMinor int64, expectedCashMinor int64, cashVarianceMinor int64) {
+	t.Helper()
+
+	if shift.CountedCashMinor == nil || *shift.CountedCashMinor != countedCashMinor {
+		t.Fatalf("counted cash = %v, want %d", shift.CountedCashMinor, countedCashMinor)
+	}
+	if shift.ExpectedCashMinor == nil || *shift.ExpectedCashMinor != expectedCashMinor {
+		t.Fatalf("expected cash = %v, want %d", shift.ExpectedCashMinor, expectedCashMinor)
+	}
+	if shift.CashVarianceMinor == nil || *shift.CashVarianceMinor != cashVarianceMinor {
+		t.Fatalf("cash variance = %v, want %d", shift.CashVarianceMinor, cashVarianceMinor)
+	}
+}
+
+func assertCashVarianceSignal(t *testing.T, ctx context.Context, conn *sql.DB, fixture shiftFixture, countedCashMinor int64, expectedCashMinor int64, cashVarianceMinor int64) {
+	t.Helper()
+
+	var shiftSessionID string
+	var counted int64
+	var expected int64
+	var variance int64
+	if err := conn.QueryRowContext(ctx, `
+		SELECT
+			payload->>'shift_session_id',
+			(payload->>'counted_cash_minor')::bigint,
+			(payload->>'expected_cash_minor')::bigint,
+			(payload->>'cash_variance_minor')::bigint
+		FROM outbox
+		WHERE org_id = $1
+			AND topic = $2
+		ORDER BY id DESC
+		LIMIT 1
+	`, fixture.OrgID, CashVarianceTopic).Scan(&shiftSessionID, &counted, &expected, &variance); err != nil {
+		t.Fatalf("load cash variance signal: %v", err)
+	}
+	if shiftSessionID != fixture.ShiftSessionID || counted != countedCashMinor || expected != expectedCashMinor || variance != cashVarianceMinor {
+		t.Fatalf("cash variance signal = shift %q counted %d expected %d variance %d, want shift %q counted %d expected %d variance %d",
+			shiftSessionID,
+			counted,
+			expected,
+			variance,
+			fixture.ShiftSessionID,
+			countedCashMinor,
+			expectedCashMinor,
+			cashVarianceMinor,
+		)
 	}
 }
 

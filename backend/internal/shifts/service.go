@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -20,12 +21,15 @@ import (
 )
 
 const (
-	shiftCommandSchemaVersion = 1
+	shiftCommandSchemaVersion         = 1
+	defaultCashVarianceThresholdMinor = int64(100)
 
 	// EventShiftOpened is emitted when a staff member opens a shift session.
 	EventShiftOpened = "SHIFT_OPENED"
 	// EventShiftClosed is emitted when a staff member closes a shift session.
 	EventShiftClosed = "SHIFT_CLOSED"
+	// CashVarianceTopic is emitted when counted cash differs beyond the configured threshold.
+	CashVarianceTopic = "cash_variance"
 )
 
 // Service validates shift commands and writes shift session rows.
@@ -55,8 +59,9 @@ type OpenCommand struct {
 // CloseCommand closes an open shift session.
 type CloseCommand struct {
 	CommandMeta
-	ShiftSessionID string
-	ClosedAt       time.Time
+	ShiftSessionID   string
+	ClosedAt         time.Time
+	CountedCashMinor *int64
 }
 
 // ShiftSession is the tenant-scoped shift row returned by command handlers.
@@ -81,7 +86,8 @@ type openShiftRequest struct {
 }
 
 type closeShiftRequest struct {
-	ClosedAt time.Time `json:"closed_at"`
+	ClosedAt         time.Time `json:"closed_at"`
+	CountedCashMinor *int64    `json:"counted_cash_minor"`
 }
 
 type preparedActor struct {
@@ -137,8 +143,9 @@ func (s *Service) HandleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shift, err := s.Close(r.Context(), device, staff, CloseCommand{
-		ShiftSessionID: chi.URLParam(r, "id"),
-		ClosedAt:       request.ClosedAt,
+		ShiftSessionID:   chi.URLParam(r, "id"),
+		ClosedAt:         request.ClosedAt,
+		CountedCashMinor: request.CountedCashMinor,
 	})
 	if err != nil {
 		writeShiftServiceError(w, err)
@@ -217,6 +224,10 @@ func (s *Service) Close(ctx context.Context, device auth.DevicePrincipal, staff 
 		if shiftID == "" {
 			return fmt.Errorf("shift session id is required")
 		}
+		countedCashMinor, err := validateCountedCash(command.CountedCashMinor)
+		if err != nil {
+			return err
+		}
 		event, err := prepareShiftEventMeta(txCtx, tx, actor, command.CommandMeta)
 		if err != nil {
 			return err
@@ -225,11 +236,19 @@ func (s *Service) Close(ctx context.Context, device auth.DevicePrincipal, staff 
 		if closedAt.IsZero() {
 			closedAt = event.ClientTS
 		}
+		expectedCashMinor, err := expectedCashMinorForShift(txCtx, tx, actor, shiftID)
+		if err != nil {
+			return err
+		}
+		cashVarianceMinor := countedCashMinor - expectedCashMinor
 
 		closed, err = scanShiftSession(tx.QueryRow(txCtx, `
 			UPDATE shift_sessions
 			SET
 				closed_at = $5,
+				counted_cash_minor = $6,
+				expected_cash_minor = $7,
+				cash_variance_minor = $8,
 				status = 'CLOSED',
 				updated_at = now()
 			WHERE org_id = $1
@@ -251,7 +270,7 @@ func (s *Service) Close(ctx context.Context, device auth.DevicePrincipal, staff 
 				cash_variance_minor,
 				created_at,
 				updated_at
-		`, actor.OrgID, actor.OutletID, actor.StaffID, shiftID, closedAt))
+		`, actor.OrgID, actor.OutletID, actor.StaffID, shiftID, closedAt, countedCashMinor, expectedCashMinor, cashVarianceMinor))
 		if err != nil {
 			if errorsIsNoRows(err) {
 				return fmt.Errorf("open shift session does not exist")
@@ -260,12 +279,18 @@ func (s *Service) Close(ctx context.Context, device auth.DevicePrincipal, staff 
 		}
 
 		payload := map[string]any{
-			"shift_session_id": shiftID,
-			"staff_id":         actor.StaffID,
-			"opened_at":        closed.OpenedAt,
-			"closed_at":        closed.ClosedAt,
+			"shift_session_id":    shiftID,
+			"staff_id":            actor.StaffID,
+			"opened_at":           closed.OpenedAt,
+			"closed_at":           closed.ClosedAt,
+			"counted_cash_minor":  countedCashMinor,
+			"expected_cash_minor": expectedCashMinor,
+			"cash_variance_minor": cashVarianceMinor,
 		}
-		return appendShiftEvent(txCtx, tx, actor, event, EventShiftClosed, payload)
+		if err := appendShiftEvent(txCtx, tx, actor, event, EventShiftClosed, payload); err != nil {
+			return err
+		}
+		return emitCashVarianceSignal(txCtx, tx, actor, event, closed, countedCashMinor, expectedCashMinor, cashVarianceMinor)
 	}); err != nil {
 		return ShiftSession{}, err
 	}
@@ -355,6 +380,83 @@ func requireNoOpenShift(ctx context.Context, tx pgx.Tx, actor preparedActor) err
 	}
 
 	return nil
+}
+
+func validateCountedCash(countedCashMinor *int64) (int64, error) {
+	if countedCashMinor == nil {
+		return 0, fmt.Errorf("counted cash is required")
+	}
+	if *countedCashMinor < 0 {
+		return 0, fmt.Errorf("counted cash must be non-negative")
+	}
+
+	return *countedCashMinor, nil
+}
+
+func expectedCashMinorForShift(ctx context.Context, tx pgx.Tx, actor preparedActor, shiftSessionID string) (int64, error) {
+	var expectedCashMinor int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(p.amount_minor), 0)::bigint
+		FROM payments p
+		JOIN bills b ON b.org_id = p.org_id
+			AND b.id = p.bill_id
+		WHERE b.org_id = $1
+			AND b.outlet_id = $2
+			AND b.staff_id = $3
+			AND b.shift_session_id = $4
+			AND upper(p.mode) = 'CASH'
+	`, actor.OrgID, actor.OutletID, actor.StaffID, shiftSessionID).Scan(&expectedCashMinor); err != nil {
+		return 0, fmt.Errorf("compute expected cash: %w", err)
+	}
+
+	return expectedCashMinor, nil
+}
+
+func emitCashVarianceSignal(ctx context.Context, tx pgx.Tx, actor preparedActor, event emittedShiftEvent, shift ShiftSession, countedCashMinor int64, expectedCashMinor int64, cashVarianceMinor int64) error {
+	if absInt64(cashVarianceMinor) <= defaultCashVarianceThresholdMinor {
+		return nil
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"signal":              CashVarianceTopic,
+		"event_id":            event.EventID,
+		"org_id":              actor.OrgID,
+		"outlet_id":           actor.OutletID,
+		"staff_id":            actor.StaffID,
+		"shift_session_id":    shift.ID,
+		"opened_at":           shift.OpenedAt,
+		"closed_at":           shift.ClosedAt,
+		"counted_cash_minor":  countedCashMinor,
+		"expected_cash_minor": expectedCashMinor,
+		"cash_variance_minor": cashVarianceMinor,
+		"threshold_minor":     defaultCashVarianceThresholdMinor,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal cash variance signal: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO outbox (org_id, topic, payload)
+		SELECT $1, $2, $3::jsonb
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM outbox
+			WHERE org_id = $1
+				AND topic = $2
+				AND payload->>'shift_session_id' = $4
+		)
+	`, actor.OrgID, CashVarianceTopic, string(payload), shift.ID); err != nil {
+		return fmt.Errorf("emit cash variance signal: %w", err)
+	}
+
+	return nil
+}
+
+func absInt64(value int64) int64 {
+	if value < 0 {
+		return -value
+	}
+
+	return value
 }
 
 func prepareShiftEventMeta(ctx context.Context, tx pgx.Tx, actor preparedActor, meta CommandMeta) (emittedShiftEvent, error) {
@@ -588,5 +690,5 @@ func writeShiftJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func errorsIsNoRows(err error) bool {
-	return err == pgx.ErrNoRows
+	return errors.Is(err, pgx.ErrNoRows)
 }
