@@ -66,6 +66,45 @@ func TestRefreshTokenRoundTripCarriesRefreshKind(t *testing.T) {
 	}
 }
 
+func TestDeviceTokenRoundTripCarriesDevicePrincipal(t *testing.T) {
+	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
+	service := newTestTokenService(t, now)
+	principal := DevicePrincipal{
+		DeviceID:     "device_123",
+		OrgID:        "org_456",
+		OutletID:     "outlet_789",
+		TokenVersion: 3,
+	}
+
+	token, err := service.IssueDeviceToken(principal)
+	if err != nil {
+		t.Fatalf("IssueDeviceToken: %v", err)
+	}
+
+	claims, err := service.ParseDeviceToken(token)
+	if err != nil {
+		t.Fatalf("ParseDeviceToken: %v", err)
+	}
+	if claims.Kind != TokenKindDevice {
+		t.Fatalf("Kind = %q, want %q", claims.Kind, TokenKindDevice)
+	}
+	if claims.DeviceID != principal.DeviceID {
+		t.Fatalf("DeviceID = %q, want %q", claims.DeviceID, principal.DeviceID)
+	}
+	if claims.OrgID != principal.OrgID {
+		t.Fatalf("OrgID = %q, want %q", claims.OrgID, principal.OrgID)
+	}
+	if claims.OutletID != principal.OutletID {
+		t.Fatalf("OutletID = %q, want %q", claims.OutletID, principal.OutletID)
+	}
+	if claims.TokenVersion != principal.TokenVersion {
+		t.Fatalf("TokenVersion = %d, want %d", claims.TokenVersion, principal.TokenVersion)
+	}
+	if _, err := service.ParseAccessToken(token); err == nil {
+		t.Fatal("ParseAccessToken with device token: expected error")
+	}
+}
+
 func TestTamperedJWTRejected(t *testing.T) {
 	now := time.Date(2026, time.June, 6, 10, 0, 0, 0, time.UTC)
 	service := newTestTokenService(t, now)

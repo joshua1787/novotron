@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type loginRequest struct {
@@ -22,6 +23,27 @@ type tokenResponse struct {
 	RefreshToken string `json:"refresh_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
+}
+
+type pairCodeRequest struct {
+	OutletID string `json:"outlet_id"`
+}
+
+type pairCodeResponse struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type pairDeviceRequest struct {
+	Code      string `json:"code"`
+	PublicKey string `json:"public_key"`
+}
+
+type pairDeviceResponse struct {
+	DeviceID    string `json:"device_id"`
+	DeviceToken string `json:"device_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int64  `json:"expires_in"`
 }
 
 // HandleLogin processes POST /v1/auth/login.
@@ -72,6 +94,51 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// HandleCreateDevicePairCode processes POST /v1/devices/pair-code.
+func (s *Service) HandleCreateDevicePairCode(w http.ResponseWriter, r *http.Request) {
+	var request pairCodeRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	principal, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	pairCode, err := s.CreateDevicePairCode(r.Context(), principal, request.OutletID)
+	if err != nil {
+		writeDevicePairingError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, pairCodeResponse(pairCode))
+}
+
+// HandlePairDevice processes POST /v1/devices/pair.
+func (s *Service) HandlePairDevice(w http.ResponseWriter, r *http.Request) {
+	var request pairDeviceRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	pairing, err := s.PairDevice(r.Context(), request.Code, request.PublicKey)
+	if err != nil {
+		writeDevicePairingError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, pairDeviceResponse{
+		DeviceID:    pairing.DeviceID,
+		DeviceToken: pairing.DeviceToken,
+		TokenType:   "Bearer",
+		ExpiresIn:   pairing.ExpiresIn,
+	})
+}
+
 func refreshTokenFromRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var request tokenRequest
 	if err := decodeJSON(r, &request); err != nil {
@@ -115,6 +182,17 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, "too many login attempts")
 	case errors.Is(err, ErrLoginLocked):
 		writeError(w, http.StatusLocked, "login temporarily locked")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal server error")
+	}
+}
+
+func writeDevicePairingError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidPairCode):
+		writeError(w, http.StatusUnauthorized, "invalid pair code")
+	case errors.Is(err, ErrExpiredPairCode):
+		writeError(w, http.StatusGone, "expired pair code")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}

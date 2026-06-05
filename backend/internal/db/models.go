@@ -120,6 +120,18 @@ type Device struct {
 	LastSeenAt   pgtype.Timestamptz
 }
 
+type DevicePairCode struct {
+	ID        pgtype.UUID
+	OrgID     pgtype.UUID
+	OutletID  pgtype.UUID
+	CodeHash  string
+	ExpiresAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	CreatedBy pgtype.UUID
+	DeviceID  pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type Event struct {
 	EventID       pgtype.UUID
 	OrgID         pgtype.UUID
