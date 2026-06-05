@@ -12,7 +12,7 @@ func TestLoadMissingRequiredEnvReturnsClearError(t *testing.T) {
 	}
 
 	message := err.Error()
-	for _, name := range []string{"DATABASE_URL", "APP_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
+	for _, name := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
 		if !strings.Contains(message, name) {
 			t.Fatalf("error %q does not mention missing env %s", message, name)
 		}
@@ -21,14 +21,15 @@ func TestLoadMissingRequiredEnvReturnsClearError(t *testing.T) {
 
 func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	cfg, err := load(mapLookup(map[string]string{
-		"ENVIRONMENT":      "test",
-		"HTTP_ADDR":        ":9090",
-		"DATABASE_URL":     "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
-		"APP_DATABASE_URL": "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
-		"MINIO_ENDPOINT":   "http://localhost:9000",
-		"MINIO_BUCKET":     "novotron-test",
-		"JWT_SECRET":       "test-secret-with-enough-entropy-for-local-use",
-		"LOG_LEVEL":        "debug",
+		"ENVIRONMENT":         "test",
+		"HTTP_ADDR":           ":9090",
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
+		"LOG_LEVEL":           "debug",
 	}))
 	if err != nil {
 		t.Fatalf("load valid env: %v", err)
@@ -46,6 +47,9 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	if cfg.Database.AppURL == "" {
 		t.Fatal("Database.AppURL is empty")
 	}
+	if cfg.Database.WorkerURL == "" {
+		t.Fatal("Database.WorkerURL is empty")
+	}
 	if cfg.MinIO.Endpoint != "http://localhost:9000" {
 		t.Fatalf("MinIO.Endpoint = %q, want http://localhost:9000", cfg.MinIO.Endpoint)
 	}
@@ -62,11 +66,12 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 
 func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	cfg, err := load(mapLookup(map[string]string{
-		"DATABASE_URL":     "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
-		"APP_DATABASE_URL": "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
-		"MINIO_ENDPOINT":   "http://localhost:9000",
-		"MINIO_BUCKET":     "novotron-test",
-		"JWT_SECRET":       "test-secret-with-enough-entropy-for-local-use",
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 	}))
 	if err != nil {
 		t.Fatalf("load env with defaults: %v", err)

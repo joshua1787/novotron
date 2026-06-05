@@ -24,6 +24,8 @@ DATABASE_URL ?= $(shell sed -n 's/^DATABASE_URL=//p' $(ENV_FILE))
 export DATABASE_URL
 APP_DATABASE_URL ?= $(shell sed -n 's/^APP_DATABASE_URL=//p' $(ENV_FILE))
 export APP_DATABASE_URL
+WORKER_DATABASE_URL ?= $(shell sed -n 's/^WORKER_DATABASE_URL=//p' $(ENV_FILE))
+export WORKER_DATABASE_URL
 MINIO_ENDPOINT ?= $(shell sed -n 's/^MINIO_ENDPOINT=//p' $(ENV_FILE))
 export MINIO_ENDPOINT
 MINIO_BUCKET ?= $(shell sed -n 's/^MINIO_BUCKET=//p' $(ENV_FILE))

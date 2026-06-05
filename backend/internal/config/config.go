@@ -30,8 +30,9 @@ type HTTPConfig struct {
 
 // DatabaseConfig contains administrative and application database URLs.
 type DatabaseConfig struct {
-	URL    string
-	AppURL string
+	URL       string
+	AppURL    string
+	WorkerURL string
 }
 
 // MinIOConfig contains object-storage settings.
@@ -64,8 +65,9 @@ func load(lookup lookupFunc) (Config, error) {
 			Addr: optionalString(lookup, "HTTP_ADDR", defaultHTTPAddr),
 		},
 		Database: DatabaseConfig{
-			URL:    requiredString(lookup, "DATABASE_URL"),
-			AppURL: requiredString(lookup, "APP_DATABASE_URL"),
+			URL:       requiredString(lookup, "DATABASE_URL"),
+			AppURL:    requiredString(lookup, "APP_DATABASE_URL"),
+			WorkerURL: requiredString(lookup, "WORKER_DATABASE_URL"),
 		},
 		MinIO: MinIOConfig{
 			Endpoint: requiredString(lookup, "MINIO_ENDPOINT"),
@@ -89,14 +91,15 @@ func load(lookup lookupFunc) (Config, error) {
 func validate(cfg Config) error {
 	var missing []string
 	required := map[string]string{
-		"DATABASE_URL":     cfg.Database.URL,
-		"APP_DATABASE_URL": cfg.Database.AppURL,
-		"MINIO_ENDPOINT":   cfg.MinIO.Endpoint,
-		"MINIO_BUCKET":     cfg.MinIO.Bucket,
-		"JWT_SECRET":       cfg.Auth.JWTSecret,
+		"DATABASE_URL":        cfg.Database.URL,
+		"APP_DATABASE_URL":    cfg.Database.AppURL,
+		"WORKER_DATABASE_URL": cfg.Database.WorkerURL,
+		"MINIO_ENDPOINT":      cfg.MinIO.Endpoint,
+		"MINIO_BUCKET":        cfg.MinIO.Bucket,
+		"JWT_SECRET":          cfg.Auth.JWTSecret,
 	}
 
-	for _, envName := range []string{"DATABASE_URL", "APP_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
+	for _, envName := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
 		if required[envName] == "" {
 			missing = append(missing, envName)
 		}
