@@ -34,13 +34,13 @@ jobs:
       - name: Start dev services
         run: make up
 
-      - name: Run CI checks
-        run: make ci
-
       - name: Run migrations
         run: make migrate
         env:
           DATABASE_URL: postgres://novotron_admin:change-me-dev@localhost:5432/novotron?sslmode=disable
+
+      - name: Run CI checks
+        run: make ci
 
       - name: Stop dev services
         if: always()

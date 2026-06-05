@@ -4,6 +4,7 @@ BIN_DIR := bin
 BIN_ABS := $(CURDIR)/$(BIN_DIR)
 GO_CACHE_DIR := $(CURDIR)/.cache/go-build
 GO_MOD_CACHE_DIR := $(CURDIR)/.cache/gomod
+GOLANGCI_LINT_CACHE_DIR := $(CURDIR)/.cache/golangci-lint
 ENV_FILE ?= deploy/.env.example
 COMPOSE_FILE := deploy/docker-compose.dev.yml
 GOOSE_DIR := backend/migrations
@@ -11,8 +12,10 @@ SQLC_CONFIG := backend/sqlc/sqlc.yaml
 
 export GOCACHE := $(GO_CACHE_DIR)
 export GOMODCACHE := $(GO_MOD_CACHE_DIR)
+export GOLANGCI_LINT_CACHE := $(GOLANGCI_LINT_CACHE_DIR)
 
 DATABASE_URL ?= $(shell sed -n 's/^DATABASE_URL=//p' $(ENV_FILE))
+export DATABASE_URL
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose
@@ -85,7 +88,7 @@ run-worker:
 	fi
 
 test:
-	go test ./...
+	go test -count=1 ./...
 
 lint: $(GOLANGCI_LINT)
 	"$(GOLANGCI_LINT)" run ./...
@@ -111,11 +114,11 @@ tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT)
 $(BIN_DIR):
 	mkdir -p "$(BIN_DIR)"
 
-$(GOOSE): go.mod backend/tools.go | $(BIN_DIR)
+$(GOOSE): | $(BIN_DIR)
 	GOBIN="$(BIN_ABS)" go install $(GOOSE_CMD)@$(GOOSE_VERSION)
 
-$(SQLC): go.mod backend/tools.go | $(BIN_DIR)
+$(SQLC): | $(BIN_DIR)
 	GOBIN="$(BIN_ABS)" go install $(SQLC_CMD)@$(SQLC_VERSION)
 
-$(GOLANGCI_LINT): go.mod backend/tools.go | $(BIN_DIR)
+$(GOLANGCI_LINT): | $(BIN_DIR)
 	GOBIN="$(BIN_ABS)" go install $(GOLANGCI_LINT_CMD)@$(GOLANGCI_LINT_VERSION)
