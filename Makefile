@@ -16,6 +16,8 @@ export GOLANGCI_LINT_CACHE := $(GOLANGCI_LINT_CACHE_DIR)
 
 DATABASE_URL ?= $(shell sed -n 's/^DATABASE_URL=//p' $(ENV_FILE))
 export DATABASE_URL
+APP_DATABASE_URL ?= $(shell sed -n 's/^APP_DATABASE_URL=//p' $(ENV_FILE))
+export APP_DATABASE_URL
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose
