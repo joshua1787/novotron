@@ -30,6 +30,12 @@ MINIO_ENDPOINT ?= $(shell sed -n 's/^MINIO_ENDPOINT=//p' $(ENV_FILE))
 export MINIO_ENDPOINT
 MINIO_BUCKET ?= $(shell sed -n 's/^MINIO_BUCKET=//p' $(ENV_FILE))
 export MINIO_BUCKET
+MINIO_ACCESS_KEY ?= $(shell sed -n 's/^MINIO_ACCESS_KEY=//p' $(ENV_FILE))
+export MINIO_ACCESS_KEY
+MINIO_SECRET_KEY ?= $(shell sed -n 's/^MINIO_SECRET_KEY=//p' $(ENV_FILE))
+export MINIO_SECRET_KEY
+MINIO_REGION ?= $(shell sed -n 's/^MINIO_REGION=//p' $(ENV_FILE))
+export MINIO_REGION
 JWT_SECRET ?= $(shell sed -n 's/^JWT_SECRET=//p' $(ENV_FILE))
 export JWT_SECRET
 

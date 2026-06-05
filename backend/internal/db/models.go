@@ -337,17 +337,20 @@ type StockEvent struct {
 }
 
 type Task struct {
-	ID              pgtype.UUID
-	OrgID           pgtype.UUID
-	OutletID        pgtype.UUID
-	AlertID         pgtype.UUID
-	AssigneeStaffID pgtype.UUID
-	Title           string
-	Detail          string
-	Status          string
-	DueAt           pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	CompletedAt     pgtype.Timestamptz
+	ID                    pgtype.UUID
+	OrgID                 pgtype.UUID
+	OutletID              pgtype.UUID
+	AlertID               pgtype.UUID
+	AssigneeStaffID       pgtype.UUID
+	Title                 string
+	Detail                string
+	Status                string
+	DueAt                 pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	CompletedAt           pgtype.Timestamptz
+	AttachmentObjectKey   pgtype.Text
+	AttachmentFilename    pgtype.Text
+	AttachmentContentType pgtype.Text
 }
 
 type User struct {
@@ -359,4 +362,13 @@ type User struct {
 	PasswordHash string
 	Status       string
 	CreatedAt    pgtype.Timestamptz
+}
+
+type UserOutletAccess struct {
+	ID        pgtype.UUID
+	OrgID     pgtype.UUID
+	UserID    pgtype.UUID
+	OutletID  pgtype.UUID
+	Role      string
+	CreatedAt pgtype.Timestamptz
 }

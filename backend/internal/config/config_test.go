@@ -12,7 +12,7 @@ func TestLoadMissingRequiredEnvReturnsClearError(t *testing.T) {
 	}
 
 	message := err.Error()
-	for _, name := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
+	for _, name := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "JWT_SECRET"} {
 		if !strings.Contains(message, name) {
 			t.Fatalf("error %q does not mention missing env %s", message, name)
 		}
@@ -28,6 +28,9 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
 		"MINIO_ENDPOINT":      "http://localhost:9000",
 		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
+		"MINIO_REGION":        "ap-south-1",
 		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 		"LOG_LEVEL":           "debug",
 	}))
@@ -56,6 +59,15 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	if cfg.MinIO.Bucket != "novotron-test" {
 		t.Fatalf("MinIO.Bucket = %q, want novotron-test", cfg.MinIO.Bucket)
 	}
+	if cfg.MinIO.AccessKey != "novotron" {
+		t.Fatalf("MinIO.AccessKey = %q, want novotron", cfg.MinIO.AccessKey)
+	}
+	if cfg.MinIO.SecretKey != "change-me-dev-minio" {
+		t.Fatal("MinIO.SecretKey was not populated")
+	}
+	if cfg.MinIO.Region != "ap-south-1" {
+		t.Fatalf("MinIO.Region = %q, want ap-south-1", cfg.MinIO.Region)
+	}
 	if cfg.Auth.JWTSecret != "test-secret-with-enough-entropy-for-local-use" {
 		t.Fatal("Auth.JWTSecret was not populated")
 	}
@@ -77,6 +89,8 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
 		"MINIO_ENDPOINT":      "http://localhost:9000",
 		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
 		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 	}))
 	if err != nil {
@@ -98,6 +112,9 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	if cfg.AI.Model != defaultAIModel {
 		t.Fatalf("AI.Model = %q, want %q", cfg.AI.Model, defaultAIModel)
 	}
+	if cfg.MinIO.Region != defaultMinIORegion {
+		t.Fatalf("MinIO.Region = %q, want %q", cfg.MinIO.Region, defaultMinIORegion)
+	}
 }
 
 func TestLoadAnthropicProviderRequiresAPIKey(t *testing.T) {
@@ -107,6 +124,8 @@ func TestLoadAnthropicProviderRequiresAPIKey(t *testing.T) {
 		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
 		"MINIO_ENDPOINT":      "http://localhost:9000",
 		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
 		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 		"AI_PROVIDER":         "anthropic",
 	}))
@@ -125,6 +144,8 @@ func TestLoadAnthropicProviderPopulatesConfig(t *testing.T) {
 		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
 		"MINIO_ENDPOINT":      "http://localhost:9000",
 		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
 		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 		"AI_PROVIDER":         "anthropic",
 		"AI_MODEL":            "claude-test",

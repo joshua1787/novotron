@@ -13,6 +13,7 @@ const (
 	defaultLogLevel    = "info"
 	defaultAIProvider  = "fake"
 	defaultAIModel     = "claude-3-5-haiku-latest"
+	defaultMinIORegion = "us-east-1"
 )
 
 // Config is the typed runtime configuration shared by backend processes.
@@ -40,8 +41,11 @@ type DatabaseConfig struct {
 
 // MinIOConfig contains object-storage settings.
 type MinIOConfig struct {
-	Endpoint string
-	Bucket   string
+	Endpoint  string
+	Bucket    string
+	AccessKey string
+	SecretKey string
+	Region    string
 }
 
 // AuthConfig contains authentication and token settings.
@@ -80,8 +84,11 @@ func load(lookup lookupFunc) (Config, error) {
 			WorkerURL: requiredString(lookup, "WORKER_DATABASE_URL"),
 		},
 		MinIO: MinIOConfig{
-			Endpoint: requiredString(lookup, "MINIO_ENDPOINT"),
-			Bucket:   requiredString(lookup, "MINIO_BUCKET"),
+			Endpoint:  requiredString(lookup, "MINIO_ENDPOINT"),
+			Bucket:    requiredString(lookup, "MINIO_BUCKET"),
+			AccessKey: requiredString(lookup, "MINIO_ACCESS_KEY"),
+			SecretKey: requiredString(lookup, "MINIO_SECRET_KEY"),
+			Region:    optionalString(lookup, "MINIO_REGION", defaultMinIORegion),
 		},
 		Auth: AuthConfig{
 			JWTSecret: requiredString(lookup, "JWT_SECRET"),
@@ -111,10 +118,12 @@ func validate(cfg Config) error {
 		"WORKER_DATABASE_URL": cfg.Database.WorkerURL,
 		"MINIO_ENDPOINT":      cfg.MinIO.Endpoint,
 		"MINIO_BUCKET":        cfg.MinIO.Bucket,
+		"MINIO_ACCESS_KEY":    cfg.MinIO.AccessKey,
+		"MINIO_SECRET_KEY":    cfg.MinIO.SecretKey,
 		"JWT_SECRET":          cfg.Auth.JWTSecret,
 	}
 
-	for _, envName := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "JWT_SECRET"} {
+	for _, envName := range []string{"DATABASE_URL", "APP_DATABASE_URL", "WORKER_DATABASE_URL", "MINIO_ENDPOINT", "MINIO_BUCKET", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "JWT_SECRET"} {
 		if required[envName] == "" {
 			missing = append(missing, envName)
 		}
@@ -132,6 +141,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.Log.Level == "" {
 		return fmt.Errorf("config validation failed: LOG_LEVEL must not be empty")
+	}
+	if cfg.MinIO.Region == "" {
+		return fmt.Errorf("config validation failed: MINIO_REGION must not be empty")
 	}
 	if cfg.AI.Provider == "" {
 		return fmt.Errorf("config validation failed: AI_PROVIDER must not be empty")
