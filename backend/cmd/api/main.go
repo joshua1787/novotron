@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"novotron/backend/internal/auth"
+	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	httplog "novotron/backend/internal/httpx/log"
@@ -165,6 +166,11 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/push", syncService.HandlePush)
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Get("/pull", syncService.HandlePull)
 		})
+	}
+	if database != nil && tokenService != nil {
+		billQueryService := billing.NewQueryService(database)
+		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills", billQueryService.HandleListBills)
+		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills/{id}", billQueryService.HandleGetBill)
 	}
 
 	return router
