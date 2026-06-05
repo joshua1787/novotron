@@ -1,0 +1,5 @@
+# Novotron AI Build Progress
+
+This file records completed build-manual steps.
+
+M0.1 ✅ Initialize monorepo skeleton (2026-06-05)

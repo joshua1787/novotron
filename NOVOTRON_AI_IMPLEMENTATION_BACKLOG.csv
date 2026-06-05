@@ -1,0 +1,54 @@
+ID,Stage,Epic,Item,Priority,Owner,Acceptance Criteria,Dependencies
+S1-001,Stage 1,Evidence Layer,Define alert evidence schema,P0,Product/Engineering,"Schema supports bills, payments, staff, shifts, stock movements, purchases, before/after values, baseline, observed value, and estimated value at risk.",None
+S1-002,Stage 1,Evidence Layer,Create immutable sensitive event log,P0,Engineering,"Bill edits, cancellations, voids, discounts, payments, stock adjustments, purchases, wastage entries, owner reviews, and manager tasks write append-only events.",S1-001
+S1-003,Stage 1,Evidence Layer,Build alert detail evidence view,P0,Frontend,"Owner can open an alert and see linked records, values, timestamps, staff, shift, payment state, and reason codes.",S1-001
+S1-004,Stage 1,Evidence Layer,Add owner review statuses,P0,Product/Engineering,"Owner can mark alert as useful, false alarm, resolved, or needs follow-up; review history is stored.",S1-003
+S1-005,Stage 1,Evidence Layer,Add false alarm reason tags,P1,Product/Frontend,"False alarm review captures expected event, incorrect baseline, setup issue, duplicate alert, incomplete data, or other.",S1-004
+S1-006,Stage 1,Evidence Layer,Create leakage score v1,P1,Data/Engineering,"Outlet, staff, shift, and category scores calculate from value at risk, anomaly strength, evidence completeness, recurrence, and owner feedback.",S1-004
+S1-007,Stage 1,Evidence Layer,Add evidence completeness indicator,P1,Frontend,"Alert card and detail view show complete, partial, or incomplete evidence state.",S1-003
+S1-008,Stage 1,Alerting,Cancellation spike alert,P0,Data/Engineering,"System flags cancellation value above baseline by staff, shift, or hour and links to bills, staff, payment state, and reason codes.",S1-001
+S1-009,Stage 1,Alerting,Discount exception alert,P0,Data/Engineering,"System flags discounts above role permission or outlet/staff baseline and links to affected bills and staff.",S1-001
+S1-010,Stage 1,Alerting,Post-payment bill edit alert,P0,Data/Engineering,"System flags bills edited after payment state or payment reference is marked and shows before/after value.",S1-002
+S1-011,Stage 1,Alerting,Payment mismatch alert,P0,Data/Engineering,"System flags mismatch between bill totals and payment entries for shift close.",S1-002
+S1-012,Stage 1,Alerting,Stock variance alert v1,P1,Data/Engineering,"System compares expected recipe consumption against actual closing stock for configured key ingredients.",Recipe setup
+S1-013,Stage 1,Alerting,Purchase without stock entry alert,P1,Data/Engineering,"System flags purchase records that do not create matching stock movement within configured time.",Purchase entry
+S1-014,Stage 1,Alerting,Purchase rate change alert,P2,Data/Engineering,"System flags ingredient purchase rate that exceeds recent vendor or ingredient baseline.",Purchase history
+S1-015,Stage 1,Owner Control Room,Daily digest data payload,P0,Engineering,"Structured digest includes sales, payment mix, voids, discounts, cancellations, stock variance, purchase exceptions, top changes, and 3-7 alerts.",S1-008
+S1-016,Stage 1,Owner Control Room,Daily mobile control room view,P0,Frontend,"Owner can scan daily outlet state and open alert evidence from the same view.",S1-015
+S1-017,Stage 1,Owner Control Room,WhatsApp-ready digest renderer,P1,Engineering,"Digest renders as concise WhatsApp-compatible text with alert deep links.",S1-015
+S1-018,Stage 1,Owner Control Room,Weekly owner report template,P2,Product/Frontend,"Weekly report summarizes margin signals, recurring leakage patterns, slow items, staff exceptions, purchase price changes, and alert feedback.",S1-015
+S1-019,Stage 1,Manager Follow-Up,Ask manager action from alert,P0,Frontend/Engineering,"Owner can create a task from an alert with assignee, due date, priority, and note.",S1-004
+S1-020,Stage 1,Manager Follow-Up,Manager task response flow,P1,Frontend,"Manager can respond with explanation and resolution code and mark task ready for owner review.",S1-019
+S1-021,Stage 1,Manager Follow-Up,Owner close or reopen task,P1,Frontend,"Owner can close or reopen manager task; closed task can mark alert resolved.",S1-020
+S1-022,Stage 1,Setup,Configure cancellation and void reason codes,P0,Product/Engineering,"Outlet has default reason codes and support can customize them during setup.",None
+S1-023,Stage 1,Setup,Configure staff roles and discount permissions,P0,Product/Engineering,"Discount and void permissions are role-based and appear in audit evidence.",None
+S1-024,Stage 1,Setup,Pilot-mode setup defaults,P1,Product,"Restaurant can start with POS and audit alerts before complete inventory or recipe setup.",S1-022
+S1-025,Stage 1,Instrumentation,Track owner digest and alert events,P1,Data/Engineering,"System tracks digest generated/opened, alert viewed, evidence opened, review submitted, and task created/closed.",S1-015
+S2-001,Stage 2,Inventory,Recipe coverage dashboard,P1,Product/Frontend,"Owner and support can see percent of sales covered by configured recipes and top missing items.",Recipe setup
+S2-002,Stage 2,Inventory,Wastage entry workflow,P0,Frontend/Engineering,"Staff or manager can record wastage with item, quantity, reason, staff, shift, and timestamp.",Inventory module
+S2-003,Stage 2,Inventory,Stock variance by ingredient trend,P1,Data/Frontend,"Owner can see repeated variance by ingredient and value at risk over time.",S1-012
+S2-004,Stage 2,Discount Controls,Discount reason and approval hardening,P1,Product/Engineering,"Discounts above configured threshold require reason and authorized role.",S1-009
+S2-005,Stage 2,Purchase Intelligence,Vendor-wise purchase history,P1,Engineering/Frontend,"Owner can view ingredient purchases by vendor, quantity, rate, and date.",Purchase entry
+S2-006,Stage 2,Purchase Intelligence,Vendor comparison for common ingredients,P2,Data/Frontend,"Owner can compare recent rates across vendors for same ingredient and unit.",S2-005
+S2-007,Stage 2,Purchase Intelligence,Invoice photo attachment optional,P2,Frontend/Engineering,"Purchase can store optional invoice photo without making OCR mandatory.",Purchase entry
+S2-008,Stage 2,Owner Value,Money value pilot report,P1,Data/Product,"Pilot report shows cancellation value, discount value, stock variance, wastage value, and purchase price changes before and after adoption.",Instrumentation
+S3-001,Stage 3,Onboarding,Setup checklist,P0,Product/Frontend,"Checklist covers taxes, staff roles, printers, KOT, payment modes, discounts, cancellation reasons, inventory, recipes, and notifications.",None
+S3-002,Stage 3,Onboarding,Menu import spreadsheet template,P0,Product/Engineering,"Support can import menu categories, items, rates, taxes, and availability from spreadsheet.",None
+S3-003,Stage 3,Onboarding,Photo-assisted menu entry process,P2,Product,"Support playbook captures how to convert photographed menus into manual setup without making OCR a dependency.",S3-001
+S3-004,Stage 3,Onboarding,Top item recipe setup template,P0,Product,"Template prioritizes top-selling and high-cost items before complete recipe coverage.",S2-001
+S3-005,Stage 3,Onboarding,Printer and KOT setup playbook,P1,Implementation,"Installer can configure receipt printer, kitchen printer, KOT grouping, and reprint audit marker consistently.",None
+S3-006,Stage 3,Onboarding,City partner installer checklist,P2,Operations,"Partner can take a new restaurant live in 1-2 days using checklist and escalation rules.",S3-001
+S3-007,Stage 3,Support,Support issue taxonomy,P1,Operations/Product,"Support tickets are categorized by setup, printer, billing, inventory, recipe, alert, sync, and owner report issues.",Pilot operations
+S4-001,Stage 4,Multi-Outlet,Central owner dashboard,P1,Product/Frontend,"Owner can see sales, alert volume, cancellation rate, discount rate, stock variance, and wastage across outlets.",Single-outlet reliability
+S4-002,Stage 4,Multi-Outlet,Outlet comparison scorecard,P1,Data/Frontend,"Branches are compared by sales, cancellation rate, discount rate, stock variance, wastage, and leakage score.",S4-001
+S4-003,Stage 4,Multi-Outlet,Same item performance across outlets,P2,Data/Frontend,"Owner can compare item sales, discounting, wastage, and margin signal across outlets.",S4-001
+S4-004,Stage 4,Multi-Outlet,Manager exception leaderboard,P2,Data/Frontend,"Owner can compare manager or shift exception patterns across outlets with non-accusatory language.",S4-002
+S4-005,Stage 4,Templates,Central menu template,P1,Engineering/Frontend,"Chain can publish central menu template to outlets with local override controls.",Multi-outlet data model
+S4-006,Stage 4,Templates,Central recipe template,P2,Engineering/Frontend,"Chain can maintain recipe template and compare outlet variance against same standard.",S4-005
+S5-001,Stage 5,Automation,Smart reminder rules,P2,Product/Engineering,"System reminds manager or owner when high-priority alert remains unreviewed or task overdue.",S1-019
+S5-002,Stage 5,Automation,Purchase variance workflow,P2,Product/Engineering,"Large purchase rate or quantity variance can trigger manager task and owner review.",S2-005
+S5-003,Stage 5,Automation,Alert threshold tuning from feedback,P2,Data/Engineering,"False alarm and useful review history adjusts alert thresholds with support oversight.",S1-004
+S5-004,Stage 5,Growth Intelligence,Fast and slow item recommendations,P2,Data/Product,"Owner sees fast and slow items with sales trend, discounting, and wastage context.",Reliable sales data
+S5-005,Stage 5,Growth Intelligence,Menu profitability view,P2,Data/Frontend,"Owner sees estimated gross margin by menu item using recipe cost and sales.",Recipe coverage
+S5-006,Stage 5,Growth Intelligence,Peak-hour staffing suggestion,P3,Data/Product,"System suggests staffing review based on sales, order volume, wait indicators, and shift patterns.",Reliable shift data
+S5-007,Stage 5,Growth Intelligence,Delivery versus dine-in comparison,P3,Data/Frontend,"Owner can compare sales, discounts, cancellations, and margin signals by order mode.",Order mode data
