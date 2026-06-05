@@ -2,15 +2,24 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"novotron/backend/internal/auth"
 	"novotron/backend/internal/db"
+)
+
+const (
+	// CurrentProtocolVersion is the latest sync protocol version spoken by this API.
+	CurrentProtocolVersion = 4
+	// MinimumProtocolVersion is the oldest sync protocol version allowed to continue.
+	MinimumProtocolVersion = CurrentProtocolVersion - SupportedSchemaVersionWindow + 1
 )
 
 var (
@@ -46,6 +55,34 @@ type PushAck struct {
 type PushResponse struct {
 	Acks              []PushAck `json:"acks"`
 	LastAckedLocalSeq int64     `json:"last_acked_local_seq"`
+}
+
+// PullRequest asks the server for outlet events after a canonical cursor.
+type PullRequest struct {
+	Since           int64
+	ProtocolVersion int
+}
+
+// PullEvent is a server-ordered event visible to a device's outlet.
+type PullEvent struct {
+	EventID       string          `json:"event_id"`
+	DeviceID      string          `json:"device_id"`
+	StaffID       *string         `json:"staff_id,omitempty"`
+	LocalSeq      int64           `json:"local_seq"`
+	ServerSeq     int64           `json:"server_seq"`
+	ClientTS      time.Time       `json:"client_ts"`
+	ServerSeqTS   time.Time       `json:"server_seq_ts"`
+	Type          string          `json:"type"`
+	SchemaVersion int             `json:"schema_version"`
+	Payload       json.RawMessage `json:"payload"`
+}
+
+// PullResponse is returned by GET /v1/sync/pull.
+type PullResponse struct {
+	Events       []PullEvent `json:"events"`
+	NextCursor   int64       `json:"next_cursor"`
+	ForceUpgrade bool        `json:"force_upgrade"`
+	Signal       string      `json:"signal,omitempty"`
 }
 
 // Push ingests an ordered device event batch idempotently.
@@ -85,6 +122,51 @@ func (s *Service) Push(ctx context.Context, device auth.DevicePrincipal, staff *
 	})
 	if err != nil {
 		return PushResponse{}, err
+	}
+
+	return response, nil
+}
+
+// Pull returns all outlet-visible events after a server cursor.
+func (s *Service) Pull(ctx context.Context, device auth.DevicePrincipal, request PullRequest) (PullResponse, error) {
+	if s == nil || s.database == nil {
+		return PullResponse{}, fmt.Errorf("sync service is not configured")
+	}
+	if err := validateDevicePrincipal(device); err != nil {
+		return PullResponse{}, err
+	}
+	if request.Since < 0 {
+		return PullResponse{}, fmt.Errorf("since cursor must be non-negative")
+	}
+	if request.ProtocolVersion <= 0 {
+		request.ProtocolVersion = CurrentProtocolVersion
+	}
+
+	response := PullResponse{
+		Events:     []PullEvent{},
+		NextCursor: request.Since,
+	}
+	if request.ProtocolVersion < MinimumProtocolVersion {
+		response.ForceUpgrade = true
+		response.Signal = ForceUpgradeSignal
+	}
+
+	err := s.database.Tx(db.ContextWithTenant(ctx, device.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		events, err := pullOutletEvents(txCtx, tx, device.OutletID, request.Since)
+		if err != nil {
+			return err
+		}
+		response.Events = events
+		for _, event := range events {
+			if event.ServerSeq > response.NextCursor {
+				response.NextCursor = event.ServerSeq
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return PullResponse{}, err
 	}
 
 	return response, nil
@@ -224,6 +306,61 @@ func lastAckedLocalSeq(ctx context.Context, tx pgx.Tx, deviceID string) (int64, 
 	}
 
 	return lastAcked, nil
+}
+
+func pullOutletEvents(ctx context.Context, tx pgx.Tx, outletID string, since int64) ([]PullEvent, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT
+			event_id::text,
+			device_id::text,
+			staff_id::text,
+			local_seq,
+			server_seq,
+			client_ts,
+			server_seq_ts,
+			type,
+			schema_version,
+			payload
+		FROM events
+		WHERE outlet_id = $1
+		  AND server_seq > $2
+		ORDER BY server_seq ASC
+	`, outletID, since)
+	if err != nil {
+		return nil, fmt.Errorf("query pull events: %w", err)
+	}
+	defer rows.Close()
+
+	events := []PullEvent{}
+	for rows.Next() {
+		var event PullEvent
+		var staffID sql.NullString
+		var payload []byte
+		if err := rows.Scan(
+			&event.EventID,
+			&event.DeviceID,
+			&staffID,
+			&event.LocalSeq,
+			&event.ServerSeq,
+			&event.ClientTS,
+			&event.ServerSeqTS,
+			&event.Type,
+			&event.SchemaVersion,
+			&payload,
+		); err != nil {
+			return nil, fmt.Errorf("scan pull event: %w", err)
+		}
+		if staffID.Valid {
+			event.StaffID = &staffID.String
+		}
+		event.Payload = append(json.RawMessage(nil), payload...)
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pull events: %w", err)
+	}
+
+	return events, nil
 }
 
 func topicForEventType(eventType string) string {

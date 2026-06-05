@@ -163,6 +163,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 	if syncService != nil {
 		router.Route("/v1/sync", func(r chi.Router) {
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/push", syncService.HandlePush)
+			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Get("/pull", syncService.HandlePull)
 		})
 	}
 

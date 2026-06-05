@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"novotron/backend/internal/auth"
 )
@@ -38,6 +40,29 @@ func (s *Service) HandlePush(w http.ResponseWriter, r *http.Request) {
 	writeSyncJSON(w, http.StatusOK, response)
 }
 
+// HandlePull processes GET /v1/sync/pull for authenticated devices.
+func (s *Service) HandlePull(w http.ResponseWriter, r *http.Request) {
+	device, ok := auth.DevicePrincipalFromContext(r.Context())
+	if !ok {
+		writeSyncError(w, http.StatusUnauthorized, "device authentication required")
+		return
+	}
+
+	request, err := parsePullRequest(r)
+	if err != nil {
+		writeSyncError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	response, err := s.Pull(r.Context(), device, request)
+	if err != nil {
+		writeSyncError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	writeSyncJSON(w, http.StatusOK, response)
+}
+
 func writePushError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrBatchOutOfOrder), errors.Is(err, ErrDeviceMismatch):
@@ -45,6 +70,36 @@ func writePushError(w http.ResponseWriter, err error) {
 	default:
 		writeSyncError(w, http.StatusInternalServerError, "internal server error")
 	}
+}
+
+func parsePullRequest(r *http.Request) (PullRequest, error) {
+	values := r.URL.Query()
+	request := PullRequest{
+		ProtocolVersion: CurrentProtocolVersion,
+	}
+	if rawSince := strings.TrimSpace(values.Get("since")); rawSince != "" {
+		since, err := strconv.ParseInt(rawSince, 10, 64)
+		if err != nil || since < 0 {
+			return PullRequest{}, errors.New("since cursor must be non-negative")
+		}
+		request.Since = since
+	}
+
+	if rawProtocol := strings.TrimSpace(values.Get("protocol_version")); rawProtocol != "" {
+		protocolVersion, err := strconv.Atoi(rawProtocol)
+		if err != nil {
+			return PullRequest{}, errors.New("protocol_version must be an integer")
+		}
+		request.ProtocolVersion = protocolVersion
+	} else if rawSchema := strings.TrimSpace(values.Get("schema_version")); rawSchema != "" {
+		schemaVersion, err := strconv.Atoi(rawSchema)
+		if err != nil {
+			return PullRequest{}, errors.New("schema_version must be an integer")
+		}
+		request.ProtocolVersion = schemaVersion
+	}
+
+	return request, nil
 }
 
 func writeSyncError(w http.ResponseWriter, status int, message string) {
