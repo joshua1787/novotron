@@ -43,6 +43,9 @@ You are an autonomous engineer. For **every step** below, follow this loop exact
   retry-forever and idempotent. The server assigns canonical ordering. (See M17.)
 - **Secrets** live in env/secret stores, never in git. `.env.example` is
   committed; `.env` is git-ignored.
+- **Reserved local ports.** Do not bind Novotron services to `8080` or `8081`.
+  The default local API port is `8090` unless an environment-specific config
+  says otherwise.
 - **Determinism in tests.** No test may depend on network, wall-clock time, or
   AI. Inject clocks and fakes.
 - **Every step ships green.** `make ci` (defined in M0.4) must pass at the end of
@@ -330,8 +333,8 @@ logging, and health — nothing domain-specific yet.
 > slog access log, timeout). Endpoints: `GET /healthz` (process up),
 > `GET /readyz` (pings DB + MinIO). Graceful shutdown on SIGTERM. Port from config.
 **Acceptance:**
-- [ ] `make run-api` then `curl /healthz` → 200; `/readyz` → 200 with services up,
-      503 with DB down.
+- [ ] `make run-api` then `curl http://127.0.0.1:8090/healthz` → 200;
+      `/readyz` → 200 with services up, 503 with DB down.
 
 ### Step 2.5 — Worker skeleton
 **Codex prompt:**
@@ -1119,4 +1122,3 @@ they integrate against real endpoints). M21–M22 add compliance and revenue.
 M23–M26 make it operable and deployable. M27 proves the whole loop. Backups
 (M24) and isolation (M1.5/M3.2) are launch-blocking by design.
 ```
-

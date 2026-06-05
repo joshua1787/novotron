@@ -14,10 +14,22 @@ export GOCACHE := $(GO_CACHE_DIR)
 export GOMODCACHE := $(GO_MOD_CACHE_DIR)
 export GOLANGCI_LINT_CACHE := $(GOLANGCI_LINT_CACHE_DIR)
 
+ENVIRONMENT ?= $(shell sed -n 's/^ENVIRONMENT=//p' $(ENV_FILE))
+export ENVIRONMENT
+HTTP_ADDR ?= $(shell sed -n 's/^HTTP_ADDR=//p' $(ENV_FILE))
+export HTTP_ADDR
+LOG_LEVEL ?= $(shell sed -n 's/^LOG_LEVEL=//p' $(ENV_FILE))
+export LOG_LEVEL
 DATABASE_URL ?= $(shell sed -n 's/^DATABASE_URL=//p' $(ENV_FILE))
 export DATABASE_URL
 APP_DATABASE_URL ?= $(shell sed -n 's/^APP_DATABASE_URL=//p' $(ENV_FILE))
 export APP_DATABASE_URL
+MINIO_ENDPOINT ?= $(shell sed -n 's/^MINIO_ENDPOINT=//p' $(ENV_FILE))
+export MINIO_ENDPOINT
+MINIO_BUCKET ?= $(shell sed -n 's/^MINIO_BUCKET=//p' $(ENV_FILE))
+export MINIO_BUCKET
+JWT_SECRET ?= $(shell sed -n 's/^JWT_SECRET=//p' $(ENV_FILE))
+export JWT_SECRET
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose

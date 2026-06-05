@@ -9,7 +9,7 @@ import (
 
 const (
 	defaultEnvironment = "development"
-	defaultHTTPAddr    = ":8080"
+	defaultHTTPAddr    = ":8090"
 	defaultLogLevel    = "info"
 )
 

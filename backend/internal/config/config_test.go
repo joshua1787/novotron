@@ -83,6 +83,14 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	}
 }
 
+func TestDefaultHTTPAddrAvoidsReservedLocalPorts(t *testing.T) {
+	for _, reserved := range []string{":8080", ":8081"} {
+		if defaultHTTPAddr == reserved {
+			t.Fatalf("defaultHTTPAddr = %q, must not use reserved local port", defaultHTTPAddr)
+		}
+	}
+}
+
 func mapLookup(values map[string]string) lookupFunc {
 	return func(key string) (string, bool) {
 		value, ok := values[key]
