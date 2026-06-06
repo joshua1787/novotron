@@ -6,6 +6,7 @@ GO_CACHE_DIR := $(CURDIR)/.cache/go-build
 GO_MOD_CACHE_DIR := $(CURDIR)/.cache/gomod
 GOLANGCI_LINT_CACHE_DIR := $(CURDIR)/.cache/golangci-lint
 ENV_FILE ?= deploy/.env.example
+DEPLOY_ENV_FILE ?= deploy/prod.env
 COMPOSE_FILE := deploy/docker-compose.dev.yml
 OBSERVABILITY_COMPOSE_FILE := deploy/docker-compose.observability.yml
 PROD_COMPOSE_FILE := deploy/docker-compose.prod.yml
@@ -110,7 +111,7 @@ GOVULNCHECK := $(BIN_DIR)/govulncheck
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down prod-config prod-up prod-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down prod-config prod-up prod-down deploy migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -132,6 +133,9 @@ prod-up:
 
 prod-down:
 	docker compose -f $(PROD_COMPOSE_FILE) --env-file $(PROD_ENV_FILE) down
+
+deploy:
+	PROD_COMPOSE_FILE="$(PROD_COMPOSE_FILE)" PROD_ENV_FILE="$(DEPLOY_ENV_FILE)" ./scripts/deploy-prod.sh
 
 migrate:
 	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \
