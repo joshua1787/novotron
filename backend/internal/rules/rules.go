@@ -22,8 +22,12 @@ const (
 	RuleDiscountException = "discount_exception"
 	RuleVoidAfterServed   = "void_after_served"
 	RuleCashSkew          = "cash_skew"
+	RuleVendorPriceDrift  = "vendor_price_drift"
 
 	statisticalMinSampleSize = 3
+	vendorPriceMinSampleSize = 3
+	vendorPriceRollingLimit  = 10
+	vendorPriceDriftRatio    = 1.25
 
 	discountGrossFloorMinor    = 100_000
 	discountAmountFloorMinor   = 30_000
@@ -56,6 +60,7 @@ type Finding struct {
 	Counts           map[string]float64 `json:"counts"`
 	Baseline         map[string]float64 `json:"baseline"`
 	EvidenceEventIDs []string           `json:"evidence_event_ids"`
+	Evidence         map[string]any     `json:"evidence,omitempty"`
 	Severity         string             `json:"severity"`
 }
 
@@ -91,6 +96,7 @@ func NewRules(database *db.DB) []Rule {
 		databaseRule{key: RuleDiscountException, database: database, evaluate: evaluateDiscountExceptions},
 		databaseRule{key: RuleVoidAfterServed, database: database, evaluate: evaluateVoidAfterServed},
 		databaseRule{key: RuleCashSkew, database: database, evaluate: evaluateCashSkew},
+		databaseRule{key: RuleVendorPriceDrift, database: database, evaluate: evaluateVendorPriceDrift},
 	}
 }
 
@@ -665,6 +671,117 @@ func evaluateCashSkew(ctx context.Context, tx pgx.Tx, window Window) ([]Finding,
 	return findings, nil
 }
 
+func evaluateVendorPriceDrift(ctx context.Context, tx pgx.Tx, window Window) ([]Finding, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT
+			current_price.outlet_id::text,
+			current_price.vendor_id::text,
+			current_price.ingredient_id::text,
+			current_price.purchase_id::text,
+			current_price.purchase_line_id::text,
+			current_price.id::text,
+			current_price.unit_price_minor,
+			current_price.observed_at,
+			baseline.sample_size,
+			baseline.avg_minor,
+			CEIL(baseline.avg_minor * $7)::bigint AS threshold_minor,
+			COALESCE(baseline.previous_purchase_ids, '[]'::jsonb)::text
+		FROM vendor_price_history current_price
+		CROSS JOIN LATERAL (
+			SELECT
+				count(*)::integer AS sample_size,
+				COALESCE(avg(previous_price.unit_price_minor)::double precision, 0) AS avg_minor,
+				jsonb_agg(previous_price.purchase_id::text ORDER BY previous_price.observed_at DESC, previous_price.created_at DESC) AS previous_purchase_ids
+			FROM (
+				SELECT purchase_id, unit_price_minor, observed_at, created_at
+				FROM vendor_price_history
+				WHERE org_id = current_price.org_id
+				  AND outlet_id = current_price.outlet_id
+				  AND vendor_id = current_price.vendor_id
+				  AND ingredient_id = current_price.ingredient_id
+				  AND observed_at < current_price.observed_at
+				ORDER BY observed_at DESC, created_at DESC
+				LIMIT $5
+			) previous_price
+		) baseline
+		WHERE current_price.org_id = $1::uuid
+		  AND (NULLIF($2, '')::uuid IS NULL OR current_price.outlet_id = NULLIF($2, '')::uuid)
+		  AND current_price.observed_at >= $3
+		  AND current_price.observed_at < $4
+		  AND baseline.sample_size >= $6
+		  AND baseline.avg_minor > 0
+		  AND current_price.unit_price_minor::double precision > baseline.avg_minor * $7
+		ORDER BY current_price.outlet_id, current_price.vendor_id, current_price.ingredient_id, current_price.observed_at, current_price.id
+	`, window.OrgID, window.OutletID, window.From, window.To, vendorPriceRollingLimit, vendorPriceMinSampleSize, vendorPriceDriftRatio)
+	if err != nil {
+		return nil, fmt.Errorf("query vendor price drift: %w", err)
+	}
+	defer rows.Close()
+
+	findings := []Finding{}
+	for rows.Next() {
+		var outletID, vendorID, ingredientID, purchaseID, purchaseLineID, priceHistoryID string
+		var previousPurchaseIDs string
+		var unitPriceMinor, thresholdMinor int64
+		var observedAt time.Time
+		var sampleSize int
+		var avgMinor float64
+		if err := rows.Scan(
+			&outletID,
+			&vendorID,
+			&ingredientID,
+			&purchaseID,
+			&purchaseLineID,
+			&priceHistoryID,
+			&unitPriceMinor,
+			&observedAt,
+			&sampleSize,
+			&avgMinor,
+			&thresholdMinor,
+			&previousPurchaseIDs,
+		); err != nil {
+			return nil, fmt.Errorf("scan vendor price drift: %w", err)
+		}
+
+		ratio := ratioAgainst(float64(unitPriceMinor), avgMinor)
+		increaseMinor := float64(unitPriceMinor) - avgMinor
+		if increaseMinor < 0 {
+			increaseMinor = 0
+		}
+		findings = append(findings, Finding{
+			RuleKey:  RuleVendorPriceDrift,
+			OrgID:    window.OrgID,
+			OutletID: outletID,
+			Counts: map[string]float64{
+				"current_unit_price_minor": float64(unitPriceMinor),
+				"increase_minor":           increaseMinor,
+				"price_ratio":              ratio,
+			},
+			Baseline: map[string]float64{
+				"rolling_average_minor": avgMinor,
+				"sample_size":           float64(sampleSize),
+				"threshold_minor":       float64(thresholdMinor),
+				"threshold_ratio":       vendorPriceDriftRatio,
+			},
+			Evidence: map[string]any{
+				"vendor_id":             vendorID,
+				"ingredient_id":         ingredientID,
+				"purchase_id":           purchaseID,
+				"purchase_line_id":      purchaseLineID,
+				"price_history_id":      priceHistoryID,
+				"previous_purchase_ids": jsonRawArray(previousPurchaseIDs),
+				"observed_at":           observedAt.Format(time.RFC3339Nano),
+			},
+			Severity: severityFromRatio(ratio, increaseMinor),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate vendor price drift: %w", err)
+	}
+
+	return findings, nil
+}
+
 func loadCashGroups(ctx context.Context, tx pgx.Tx, window Window) ([]cashGroup, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT
@@ -870,6 +987,15 @@ func splitEvidenceIDs(csv string) []string {
 	}
 
 	return ids
+}
+
+func jsonRawArray(value string) json.RawMessage {
+	value = strings.TrimSpace(value)
+	if value == "" || !strings.HasPrefix(value, "[") || !json.Valid([]byte(value)) {
+		return json.RawMessage(`[]`)
+	}
+
+	return json.RawMessage(value)
 }
 
 func appendUnique(existing []string, ids ...string) []string {

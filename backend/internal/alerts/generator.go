@@ -425,6 +425,9 @@ func findingToAlert(finding rules.Finding) (Alert, []string, string, error) {
 		"evidence_event_ids":   uniqueIDs(finding.EvidenceEventIDs),
 		"deterministic_source": "rules_engine",
 	}
+	if len(finding.Evidence) > 0 {
+		evidence["details"] = finding.Evidence
+	}
 
 	return Alert{
 		OrgID:          finding.OrgID,
