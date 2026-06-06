@@ -25,6 +25,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/purchasing"
 	"novotron/backend/internal/shifts"
@@ -82,13 +83,18 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	authService := auth.NewService(database, tokenService)
 	syncService := syncsvc.NewService(database)
-	taskPresigner, err := storage.NewS3Presigner(storage.S3Config{
+	s3Config := storage.S3Config{
 		Endpoint:  cfg.MinIO.Endpoint,
 		Bucket:    cfg.MinIO.Bucket,
 		AccessKey: cfg.MinIO.AccessKey,
 		SecretKey: cfg.MinIO.SecretKey,
 		Region:    cfg.MinIO.Region,
-	})
+	}
+	taskPresigner, err := storage.NewS3Presigner(s3Config)
+	if err != nil {
+		return err
+	}
+	gstReportWriter, err := storage.NewS3ObjectWriter(s3Config)
 	if err != nil {
 		return err
 	}
@@ -103,7 +109,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, database, authService, syncService, tokenService, taskPresigner),
+		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -134,7 +140,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -200,6 +206,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 
 		alertQueryService := alerts.NewQueryService(database)
 		digestService := digest.NewService(database)
+		gstReportService := gst.NewReportService(database, gstReportWriter)
 		taskService := tasks.NewService(database, taskPresigner)
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
@@ -208,6 +215,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Get("/v1/alerts/{id}", alertQueryService.HandleGetAlert)
 			r.Post("/v1/alerts/{id}/review", alertQueryService.HandleReviewAlert)
 			r.Get("/v1/digest", digestService.HandleGetDigest)
+			r.Post("/v1/gst/reports", gstReportService.HandleGenerateReport)
 		})
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
