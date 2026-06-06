@@ -20,6 +20,7 @@ import (
 	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
+	"novotron/backend/internal/synchealth"
 )
 
 const (
@@ -99,6 +100,14 @@ func TestDefaultRegistryCanRegisterGSTIRN(t *testing.T) {
 
 	if _, ok := registry[gst.GenerateIRNJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", gst.GenerateIRNJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterSyncHealthMonitor(t *testing.T) {
+	registry := registerSyncHealthMonitor(defaultRegistry(), synchealth.NewMonitor(nil, config.SyncHealthConfig{}, nil))
+
+	if _, ok := registry[synchealth.CheckJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", synchealth.CheckJobKind)
 	}
 }
 

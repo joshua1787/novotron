@@ -102,6 +102,22 @@ func TestPushReplaysIdempotentlyAndOrdersServerSeq(t *testing.T) {
 	if count := countSyncPushRows(t, ctx, adminConn, `SELECT count(*) FROM outbox WHERE org_id = $1`, fixture.OrgID); count != 2 {
 		t.Fatalf("outbox count = %d, want 2", count)
 	}
+
+	heartbeat := loadSyncDeviceLastSeen(t, ctx, adminConn, fixture.DeviceID)
+	if !heartbeat.Valid {
+		t.Fatal("device last_seen_at was not updated by push")
+	}
+
+	oldHeartbeat := time.Date(2026, time.June, 6, 9, 0, 0, 0, time.UTC)
+	execSyncPushSQL(t, ctx, adminConn, `UPDATE devices SET last_seen_at = $1 WHERE id = $2`, oldHeartbeat, fixture.DeviceID)
+	empty := postPush(t, router, deviceToken, mustMarshalPushRequest(t, PushRequest{}), http.StatusOK)
+	if empty.LastAckedLocalSeq != 2 {
+		t.Fatalf("empty push LastAckedLocalSeq = %d, want 2", empty.LastAckedLocalSeq)
+	}
+	heartbeat = loadSyncDeviceLastSeen(t, ctx, adminConn, fixture.DeviceID)
+	if !heartbeat.Valid || !heartbeat.Time.After(oldHeartbeat) {
+		t.Fatalf("device heartbeat after empty push = %#v, want after %s", heartbeat, oldHeartbeat)
+	}
 }
 
 type syncPushFixture struct {
@@ -222,6 +238,21 @@ func countSyncPushRows(t *testing.T, ctx context.Context, conn *sql.DB, query st
 	}
 
 	return count
+}
+
+func loadSyncDeviceLastSeen(t *testing.T, ctx context.Context, conn *sql.DB, deviceID string) sql.NullTime {
+	t.Helper()
+
+	var lastSeen sql.NullTime
+	if err := conn.QueryRowContext(ctx, `
+		SELECT last_seen_at
+		FROM devices
+		WHERE id = $1
+	`, deviceID).Scan(&lastSeen); err != nil {
+		t.Fatalf("load sync device heartbeat: %v", err)
+	}
+
+	return lastSeen
 }
 
 func execSyncPushSQL(t *testing.T, ctx context.Context, conn *sql.DB, query string, args ...any) {

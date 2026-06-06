@@ -95,7 +95,7 @@ down:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
 
 observability:
-	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 180 loki promtail grafana glitchtip-db glitchtip-redis glitchtip glitchtip-worker
+	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 180 loki promtail grafana glitchtip-db glitchtip-redis glitchtip glitchtip-worker uptime-kuma
 
 observability-down:
 	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) down

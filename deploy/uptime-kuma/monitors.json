@@ -1,0 +1,44 @@
+{
+  "monitors": [
+    {
+      "name": "Novotron API health",
+      "type": "http",
+      "url": "${UPTIME_KUMA_HEALTH_URL}",
+      "method": "GET",
+      "interval": 30,
+      "retryInterval": 20,
+      "maxretries": 3,
+      "accepted_statuscodes": ["200"]
+    },
+    {
+      "name": "Novotron API readiness",
+      "type": "http",
+      "url": "${UPTIME_KUMA_READY_URL}",
+      "method": "GET",
+      "interval": 30,
+      "retryInterval": 20,
+      "maxretries": 3,
+      "accepted_statuscodes": ["200"]
+    },
+    {
+      "name": "Novotron Grafana",
+      "type": "http",
+      "url": "${UPTIME_KUMA_GRAFANA_URL}",
+      "method": "GET",
+      "interval": 60,
+      "retryInterval": 30,
+      "maxretries": 3,
+      "accepted_statuscodes": ["200"]
+    },
+    {
+      "name": "Novotron GlitchTip",
+      "type": "http",
+      "url": "${UPTIME_KUMA_GLITCHTIP_URL}",
+      "method": "GET",
+      "interval": 60,
+      "retryInterval": 30,
+      "maxretries": 3,
+      "accepted_statuscodes": ["200", "301", "302"]
+    }
+  ]
+}

@@ -94,17 +94,19 @@ func (s *Service) Push(ctx context.Context, device auth.DevicePrincipal, staff *
 	if err := validateDevicePrincipal(device); err != nil {
 		return PushResponse{}, err
 	}
-	if len(request.Events) == 0 {
-		return PushResponse{Acks: []PushAck{}}, nil
-	}
-	if err := validateBatch(device, staff, request.Events); err != nil {
-		return PushResponse{}, err
+	if len(request.Events) > 0 {
+		if err := validateBatch(device, staff, request.Events); err != nil {
+			return PushResponse{}, err
+		}
 	}
 
 	response := PushResponse{
 		Acks: make([]PushAck, 0, len(request.Events)),
 	}
 	err := s.database.Tx(db.ContextWithTenant(ctx, device.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		if err := refreshDeviceLastSeen(txCtx, tx, device); err != nil {
+			return err
+		}
 		for _, envelope := range request.Events {
 			ack, err := s.ingestEvent(txCtx, tx, device, staff, envelope)
 			if err != nil {
@@ -153,6 +155,9 @@ func (s *Service) Pull(ctx context.Context, device auth.DevicePrincipal, request
 	}
 
 	err := s.database.Tx(db.ContextWithTenant(ctx, device.OrgID), func(txCtx context.Context, tx pgx.Tx) error {
+		if err := refreshDeviceLastSeen(txCtx, tx, device); err != nil {
+			return err
+		}
 		events, err := pullOutletEvents(txCtx, tx, device.OutletID, request.Since)
 		if err != nil {
 			return err
@@ -321,6 +326,25 @@ func lastAckedLocalSeq(ctx context.Context, tx pgx.Tx, deviceID string) (int64, 
 	}
 
 	return lastAcked, nil
+}
+
+func refreshDeviceLastSeen(ctx context.Context, tx pgx.Tx, device auth.DevicePrincipal) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE devices
+		SET last_seen_at = now()
+		WHERE id = $1::uuid
+		  AND org_id = $2::uuid
+		  AND outlet_id = $3::uuid
+		  AND status = 'ACTIVE'
+	`, device.DeviceID, device.OrgID, device.OutletID)
+	if err != nil {
+		return fmt.Errorf("refresh device heartbeat: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("refresh device heartbeat: active device not found")
+	}
+
+	return nil
 }
 
 func billIDFromPayload(payload json.RawMessage) string {

@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	schedulerTestOrg    = "15000000-0000-0000-0000-000000000001"
-	schedulerTestOutlet = "15000000-0000-0000-0000-000000000101"
+	schedulerTestOrg       = "15000000-0000-0000-0000-000000000001"
+	schedulerTestOutlet    = "15000000-0000-0000-0000-000000000101"
+	schedulerTestDevice    = "15000000-0000-0000-0000-000000000201"
+	syncHealthCheckJobKind = "sync_health.check"
 )
 
 func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
@@ -26,6 +28,7 @@ func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
 
 	reference := time.Date(2035, 6, 15, 12, 0, 0, 0, time.UTC)
 	previousDay := time.Date(2035, 6, 14, 0, 0, 0, 0, time.UTC)
+	quarterHour := time.Date(2035, 6, 15, 12, 0, 0, 0, time.UTC)
 	nextMonth := time.Date(2035, 7, 1, 0, 0, 0, 0, time.UTC)
 	cleanupScheduledWindow(t, ctx, adminPool, previousDay, nextMonth.AddDate(0, 1, 0))
 	cleanupSchedulerFixtures(t, ctx, adminPool)
@@ -63,6 +66,7 @@ func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
 	assertScheduledOnce(t, ctx, adminPool, "rules.review_precision.daily", "org:"+schedulerTestOrg, previousDay, "rules.review_precision")
 	assertScheduledOnce(t, ctx, adminPool, "stock.review_variance.daily", "outlet:"+schedulerTestOutlet, previousDay, "stock.review_variance")
 	assertScheduledOnce(t, ctx, adminPool, "digest.snapshot_daily.daily", "outlet:"+schedulerTestOutlet, previousDay, "digest.snapshot_daily")
+	assertScheduledOnce(t, ctx, adminPool, "sync_health.check.quarter_hour", "outlet:"+schedulerTestOutlet, quarterHour, syncHealthCheckJobKind)
 }
 
 func requireSchedulerMigration(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
@@ -94,6 +98,12 @@ func seedSchedulerFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool)
 	`, schedulerTestOutlet, schedulerTestOrg); err != nil {
 		t.Fatalf("insert scheduler test outlet: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO devices (id, org_id, outlet_id, public_key, status, token_version)
+		VALUES ($1, $2, $3, 'scheduler-sync-health-key', 'ACTIVE', 1)
+	`, schedulerTestDevice, schedulerTestOrg, schedulerTestOutlet); err != nil {
+		t.Fatalf("insert scheduler test device: %v", err)
+	}
 }
 
 func cleanupSchedulerFixtures(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
@@ -112,6 +122,9 @@ func cleanupSchedulerFixtures(t *testing.T, ctx context.Context, pool *pgxpool.P
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE org_id = $1`, schedulerTestOrg); err != nil {
 		t.Fatalf("delete scheduler fixture jobs: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM devices WHERE id = $1`, schedulerTestDevice); err != nil {
+		t.Fatalf("delete scheduler test device: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM outlets WHERE id = $1`, schedulerTestOutlet); err != nil {
 		t.Fatalf("delete scheduler test outlet: %v", err)

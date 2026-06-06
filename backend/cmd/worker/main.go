@@ -30,6 +30,7 @@ import (
 	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
 	"novotron/backend/internal/stock"
+	"novotron/backend/internal/synchealth"
 )
 
 const (
@@ -191,6 +192,21 @@ func registerGSTIRN(registry Registry, service *gst.Service) Registry {
 	return registry
 }
 
+func registerSyncHealthMonitor(registry Registry, monitor *synchealth.Monitor) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if monitor == nil {
+		return registry
+	}
+
+	registry[synchealth.CheckJobKind] = func(ctx context.Context, job Job) error {
+		return monitor.HandleJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -274,6 +290,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerDigestSnapshotter(registry, digest.NewServiceWithNotifier(appDB, notificationService))
 	registerNotificationDelivery(registry, notificationService)
 	registerGSTIRN(registry, gstService)
+	registerSyncHealthMonitor(registry, synchealth.NewMonitor(appDB, cfg.SyncHealth, notificationService))
 	registerSchedulerMaintenance(registry, appDB)
 
 	worker := newWorker(pool, registry, logger)

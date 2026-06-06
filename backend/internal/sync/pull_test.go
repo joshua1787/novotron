@@ -83,6 +83,9 @@ func TestPullReturnsOutletEventsAfterCursor(t *testing.T) {
 	if pullResponse.NextCursor != pushResponse.Acks[1].ServerSeq {
 		t.Fatalf("NextCursor = %d, want %d", pullResponse.NextCursor, pushResponse.Acks[1].ServerSeq)
 	}
+	if heartbeat := loadSyncDeviceLastSeen(t, ctx, adminConn, deviceBID); !heartbeat.Valid {
+		t.Fatal("device last_seen_at was not updated by pull")
+	}
 	for index, event := range pullResponse.Events {
 		if event.DeviceID != fixture.DeviceID {
 			t.Fatalf("event[%d].DeviceID = %q, want %q", index, event.DeviceID, fixture.DeviceID)
