@@ -30,6 +30,7 @@ import (
 	"novotron/backend/internal/purchasing"
 	"novotron/backend/internal/shifts"
 	"novotron/backend/internal/storage"
+	"novotron/backend/internal/subscriptions"
 	syncsvc "novotron/backend/internal/sync"
 	"novotron/backend/internal/tasks"
 )
@@ -83,6 +84,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 	authService := auth.NewService(database, tokenService)
 	syncService := syncsvc.NewService(database)
+	subscriptionService := subscriptions.NewService(database, cfg.Subscription)
 	s3Config := storage.S3Config{
 		Endpoint:  cfg.MinIO.Endpoint,
 		Bucket:    cfg.MinIO.Bucket,
@@ -109,7 +111,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter),
+		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter, subscriptionService),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -140,7 +142,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter, subscriptionService *subscriptions.Service) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -165,6 +167,9 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	if subscriptionService != nil {
+		router.Post("/v1/subscriptions/webhook", subscriptionService.HandleWebhook)
+	}
 	if authService != nil {
 		router.Route("/v1/auth", func(r chi.Router) {
 			r.Post("/login", authService.HandleLogin)
