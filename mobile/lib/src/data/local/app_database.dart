@@ -75,8 +75,53 @@ class OutboxEvents extends Table {
 
   @override
   List<Set<Column<Object>>> get uniqueKeys => [
-        {deviceId, localSeq},
-      ];
+    {deviceId, localSeq},
+  ];
+}
+
+class ServerEvents extends Table {
+  IntColumn get serverSeq => integer()();
+  TextColumn get eventId => text()();
+  TextColumn get deviceId => text()();
+  TextColumn get eventType => text()();
+  TextColumn get payloadJson => text()();
+  DateTimeColumn get receivedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {serverSeq};
+}
+
+class SyncCursors extends Table {
+  TextColumn get scope => text()();
+  IntColumn get nextCursor => integer().withDefault(const Constant(0))();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {scope};
+}
+
+class DeviceIdentities extends Table {
+  TextColumn get id => text()();
+  TextColumn get publicKey => text()();
+  TextColumn get privateKey => text()();
+  TextColumn get pairingCode => text().nullable()();
+  DateTimeColumn get pairedAt => dateTime().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+class SyncStates extends Table {
+  TextColumn get id => text()();
+  TextColumn get status => text()();
+  TextColumn get blockedReason => text().nullable()();
+  TextColumn get message => text().nullable()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
 }
 
 @DriftDatabase(
@@ -86,13 +131,33 @@ class OutboxEvents extends Table {
     LocalPayments,
     ShiftSessions,
     OutboxEvents,
+    ServerEvents,
+    SyncCursors,
+    DeviceIdentities,
+    SyncStates,
   ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) => m.createAll(),
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(serverEvents);
+        await m.createTable(syncCursors);
+        await m.createTable(deviceIdentities);
+        await m.createTable(syncStates);
+      }
+    },
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
+  );
 
   Future<int> nextLocalSeq(String deviceId) async {
     final row = await customSelect(
