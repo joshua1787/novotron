@@ -108,8 +108,7 @@ func TestPushReplaysIdempotentlyAndOrdersServerSeq(t *testing.T) {
 		t.Fatal("device last_seen_at was not updated by push")
 	}
 
-	oldHeartbeat := time.Date(2026, time.June, 6, 9, 0, 0, 0, time.UTC)
-	execSyncPushSQL(t, ctx, adminConn, `UPDATE devices SET last_seen_at = $1 WHERE id = $2`, oldHeartbeat, fixture.DeviceID)
+	oldHeartbeat := setSyncDeviceLastSeenToPast(t, ctx, adminConn, fixture.DeviceID)
 	empty := postPush(t, router, deviceToken, mustMarshalPushRequest(t, PushRequest{}), http.StatusOK)
 	if empty.LastAckedLocalSeq != 2 {
 		t.Fatalf("empty push LastAckedLocalSeq = %d, want 2", empty.LastAckedLocalSeq)
@@ -250,6 +249,22 @@ func loadSyncDeviceLastSeen(t *testing.T, ctx context.Context, conn *sql.DB, dev
 		WHERE id = $1
 	`, deviceID).Scan(&lastSeen); err != nil {
 		t.Fatalf("load sync device heartbeat: %v", err)
+	}
+
+	return lastSeen
+}
+
+func setSyncDeviceLastSeenToPast(t *testing.T, ctx context.Context, conn *sql.DB, deviceID string) time.Time {
+	t.Helper()
+
+	var lastSeen time.Time
+	if err := conn.QueryRowContext(ctx, `
+		UPDATE devices
+		SET last_seen_at = now() - interval '1 hour'
+		WHERE id = $1
+		RETURNING last_seen_at
+	`, deviceID).Scan(&lastSeen); err != nil {
+		t.Fatalf("set sync device heartbeat to past: %v", err)
 	}
 
 	return lastSeen

@@ -67,6 +67,18 @@ type AuthRefreshToken struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type BackupRun struct {
+	ID            pgtype.UUID
+	RunType       string
+	Status        string
+	TargetPrimary pgtype.Text
+	TargetOffsite pgtype.Text
+	StartedAt     pgtype.Timestamptz
+	CompletedAt   pgtype.Timestamptz
+	Metadata      []byte
+	Error         pgtype.Text
+}
+
 type Baseline struct {
 	ID         pgtype.UUID
 	OrgID      pgtype.UUID
@@ -105,6 +117,10 @@ type Bill struct {
 	PaidAt             pgtype.Timestamptz
 	CancelledAt        pgtype.Timestamptz
 	EditedAt           pgtype.Timestamptz
+	IrnRequestedAt     pgtype.Timestamptz
+	IrnGeneratedAt     pgtype.Timestamptz
+	IrnFailedAt        pgtype.Timestamptz
+	IrnLastError       pgtype.Text
 }
 
 type BillLine struct {
@@ -181,6 +197,30 @@ type EventIdempotencyKey struct {
 	EventID   pgtype.UUID
 	OrgID     pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+}
+
+type GstReportExport struct {
+	ID                    pgtype.UUID
+	OrgID                 pgtype.UUID
+	OutletID              pgtype.UUID
+	ReportType            string
+	PeriodMonth           pgtype.Date
+	JsonObjectKey         string
+	CsvObjectKey          string
+	BillCount             int32
+	TaxableMinor          int64
+	CgstMinor             int64
+	SgstMinor             int64
+	IgstMinor             int64
+	TaxMinor              int64
+	GrossMinor            int64
+	DiscountMinor         int64
+	NetMinor              int64
+	LineTotalMinor        int64
+	GrossLineDeltaMinor   int64
+	NetDiscountDeltaMinor int64
+	GeneratedAt           pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
 }
 
 type Ingredient struct {
@@ -310,6 +350,38 @@ type Payment struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type PlatformSubscription struct {
+	ID                     pgtype.UUID
+	OrgID                  pgtype.UUID
+	OutletID               pgtype.UUID
+	PlanCode               string
+	Status                 string
+	Provider               string
+	ProviderSubscriptionID string
+	CurrentPeriodStart     pgtype.Timestamptz
+	CurrentPeriodEnd       pgtype.Timestamptz
+	GraceUntil             pgtype.Timestamptz
+	LatestPaymentAt        pgtype.Timestamptz
+	LastFailureAt          pgtype.Timestamptz
+	FailureCount           int32
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+}
+
+type PlatformSubscriptionEvent struct {
+	ID                     pgtype.UUID
+	Provider               string
+	ProviderEventID        string
+	ProviderSubscriptionID string
+	OrgID                  pgtype.UUID
+	OutletID               pgtype.UUID
+	EventType              string
+	StatusAfter            string
+	Payload                []byte
+	OccurredAt             pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+}
+
 type Purchase struct {
 	ID                 pgtype.UUID
 	OrgID              pgtype.UUID
@@ -398,15 +470,17 @@ type ShiftSession struct {
 }
 
 type Staff struct {
-	ID              pgtype.UUID
-	OrgID           pgtype.UUID
-	CurrentOutletID pgtype.UUID
-	Role            string
-	DisplayName     string
-	PinHash         string
-	Status          string
-	ConsentGivenAt  pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
+	ID               pgtype.UUID
+	OrgID            pgtype.UUID
+	CurrentOutletID  pgtype.UUID
+	Role             string
+	DisplayName      string
+	PinHash          string
+	Status           string
+	ConsentGivenAt   pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	PiiErasedAt      pgtype.Timestamptz
+	PiiErasureReason pgtype.Text
 }
 
 type StaffOutletHistory struct {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"novotron/backend/internal/alerts"
@@ -381,9 +382,25 @@ func (s *Service) alertTarget(ctx context.Context, target alertTarget, latest *t
 		return nil
 	})
 	if err != nil {
+		if isMissingAlertTarget(err) {
+			return false, nil
+		}
 		return false, err
 	}
 	return created, nil
+}
+
+func isMissingAlertTarget(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		return false
+	}
+	switch pgErr.ConstraintName {
+	case "alerts_org_id_fkey", "alerts_outlet_fk":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Service) execute(ctx context.Context, command string) (CommandResult, error) {

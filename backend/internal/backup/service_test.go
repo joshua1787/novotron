@@ -146,6 +146,38 @@ func TestCheckStalenessCreatesBackupAlert(t *testing.T) {
 	}
 }
 
+func TestAlertTargetSkipsDeletedFixture(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminPool := openBackupAdminPool(t, ctx)
+	defer adminPool.Close()
+	requireBackupSchema(t, ctx, adminPool)
+	appDB := openBackupAppDB(t, ctx)
+	defer appDB.Close()
+	cleanupBackupAlertFixture(t, ctx, adminPool)
+	defer cleanupBackupAlertFixture(t, ctx, adminPool)
+
+	service := NewService(appDB, config.BackupConfig{
+		DryRun:        true,
+		MaxAgeHours:   24,
+		OffsiteTarget: "s3://offsite/novotron",
+	}, notifications.NewService(appDB, notifications.Config{NtfyTopic: "backup-test"}, nil))
+	service.now = fixedBackupNow
+
+	created, err := service.alertTarget(ctx, alertTarget{
+		OrgID:      backupTestOrg,
+		OutletID:   backupTestOutlet,
+		OutletName: "deleted outlet",
+	}, nil, fixedBackupNow(), service.config)
+	if err != nil {
+		t.Fatalf("alertTarget deleted fixture: %v", err)
+	}
+	if created {
+		t.Fatal("created = true, want missing target skipped")
+	}
+}
+
 func TestRunRestoreTestRecordsFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -256,12 +288,8 @@ func cleanupBackupAlertFixture(t *testing.T, ctx context.Context, pool *pgxpool.
 	t.Helper()
 
 	if _, err := pool.Exec(ctx, `
-		WITH fixture_jobs AS (
-			SELECT id FROM jobs WHERE org_id = $1
-		)
 		DELETE FROM notification_deliveries
 		WHERE org_id = $1
-		   OR job_id IN (SELECT id FROM fixture_jobs)
 	`, backupTestOrg); err != nil && !isUndefinedTable(err) {
 		t.Fatalf("delete backup notification deliveries: %v", err)
 	}

@@ -112,8 +112,16 @@ func TestSeedDemoIntegrationIdempotent(t *testing.T) {
 		"92000000-0000-4000-8000-000000000402",
 		"92000000-0000-4000-8000-000000000403",
 	))
-	assertSeedCount(t, ctx, db, "demo alerts", 3, `SELECT count(*) FROM alerts WHERE org_id = $1 AND outlet_id = $2`, ids.Org, ids.Outlet)
-	assertSeedCount(t, ctx, db, "demo alert evidence", 3, `SELECT count(*) FROM alert_evidence_events WHERE org_id = $1`, ids.Org)
+	assertSeedCount(t, ctx, db, "demo alerts", 3, `SELECT count(*) FROM alerts WHERE org_id = $1 AND outlet_id = $2 AND id = ANY($3::uuid[])`, ids.Org, ids.Outlet, seedUUIDArray(
+		"92000000-0000-4000-8000-000000000501",
+		"92000000-0000-4000-8000-000000000502",
+		"92000000-0000-4000-8000-000000000503",
+	))
+	assertSeedCount(t, ctx, db, "demo alert evidence", 3, `SELECT count(*) FROM alert_evidence_events WHERE org_id = $1 AND alert_id = ANY($2::uuid[])`, ids.Org, seedUUIDArray(
+		"92000000-0000-4000-8000-000000000501",
+		"92000000-0000-4000-8000-000000000502",
+		"92000000-0000-4000-8000-000000000503",
+	))
 	assertSeedCount(t, ctx, db, "demo done task", 1, `SELECT count(*) FROM tasks WHERE org_id = $1 AND status = 'DONE'`, ids.Org)
 	assertSeedCount(t, ctx, db, "demo digest", 1, `SELECT count(*) FROM daily_digests WHERE org_id = $1 AND outlet_id = $2 AND business_date = DATE '2026-06-06'`, ids.Org, ids.Outlet)
 	assertSeedCount(t, ctx, db, "demo digest notification", 1, `SELECT count(*) FROM notification_deliveries WHERE org_id = $1 AND kind = 'DIGEST' AND source_digest_id = $2`, ids.Org, ids.Digest)

@@ -291,7 +291,8 @@ func assertAlertLoop(t *testing.T, ctx context.Context, db *sql.DB) {
 		FROM alerts
 		WHERE org_id = $1
 		  AND outlet_id = $2
-	`, ids.Org, ids.Outlet)
+		  AND rule_key = ANY($3::text[])
+	`, ids.Org, ids.Outlet, textArray("post_payment_edit", "cancellation_spike", "stock_gap"))
 	if err != nil {
 		t.Fatalf("query alert evidence: %v", err)
 	}
