@@ -26,6 +26,7 @@ import (
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/purchasing"
 	"novotron/backend/internal/shifts"
 	"novotron/backend/internal/storage"
 	syncsvc "novotron/backend/internal/sync"
@@ -226,6 +227,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		})
 
 		catalogService := catalog.NewService(database)
+		purchasingService := purchasing.NewService(database, taskPresigner)
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
 			r.Use(auth.RequireOwner)
@@ -242,6 +244,10 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Delete("/v1/menu-items/{id}", catalogService.HandleDeleteMenuItem)
 			r.Get("/v1/menu-items/{id}/recipe", catalogService.HandleGetRecipe)
 			r.Put("/v1/menu-items/{id}/recipe", catalogService.HandleSetRecipe)
+			r.Get("/v1/vendors", purchasingService.HandleListVendors)
+			r.Post("/v1/vendors", purchasingService.HandleCreateVendor)
+			r.Post("/v1/purchases", purchasingService.HandleCreatePurchase)
+			r.Get("/v1/vendor-prices", purchasingService.HandleListVendorPrices)
 		})
 	}
 

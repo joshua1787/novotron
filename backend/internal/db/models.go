@@ -310,6 +310,31 @@ type Payment struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type Purchase struct {
+	ID                 pgtype.UUID
+	OrgID              pgtype.UUID
+	OutletID           pgtype.UUID
+	VendorID           pgtype.UUID
+	InvoiceNumber      pgtype.Text
+	InvoiceObjectKey   pgtype.Text
+	InvoiceFilename    pgtype.Text
+	InvoiceContentType pgtype.Text
+	TotalMinor         int64
+	PurchasedAt        pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+}
+
+type PurchaseLine struct {
+	ID             pgtype.UUID
+	OrgID          pgtype.UUID
+	PurchaseID     pgtype.UUID
+	IngredientID   pgtype.UUID
+	Qty            pgtype.Numeric
+	UnitPriceMinor int64
+	LineTotalMinor int64
+	CreatedAt      pgtype.Timestamptz
+}
+
 type Recipe struct {
 	ID           pgtype.UUID
 	OrgID        pgtype.UUID
@@ -440,4 +465,28 @@ type UserOutletAccess struct {
 	OutletID  pgtype.UUID
 	Role      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type Vendor struct {
+	ID        pgtype.UUID
+	OrgID     pgtype.UUID
+	Name      string
+	Gstin     pgtype.Text
+	Phone     pgtype.Text
+	Status    string
+	CreatedAt pgtype.Timestamptz
+}
+
+type VendorPriceHistory struct {
+	ID             pgtype.UUID
+	OrgID          pgtype.UUID
+	OutletID       pgtype.UUID
+	VendorID       pgtype.UUID
+	IngredientID   pgtype.UUID
+	PurchaseID     pgtype.UUID
+	PurchaseLineID pgtype.UUID
+	Qty            pgtype.Numeric
+	UnitPriceMinor int64
+	ObservedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
 }
