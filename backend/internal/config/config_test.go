@@ -145,6 +145,30 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	if cfg.Notify.WhatsAppWindowSeconds != defaultWhatsAppWindowSeconds {
 		t.Fatalf("Notify.WhatsAppWindowSeconds = %d, want %d", cfg.Notify.WhatsAppWindowSeconds, defaultWhatsAppWindowSeconds)
 	}
+	if cfg.GST.GSPProvider != defaultGSTGSPProvider {
+		t.Fatalf("GST.GSPProvider = %q, want %q", cfg.GST.GSPProvider, defaultGSTGSPProvider)
+	}
+	if cfg.GST.IRNMaxAttempts != defaultGSTIRNMaxAttempts {
+		t.Fatalf("GST.IRNMaxAttempts = %d, want %d", cfg.GST.IRNMaxAttempts, defaultGSTIRNMaxAttempts)
+	}
+	if cfg.Subscription.Provider != defaultSubscriptionProvider {
+		t.Fatalf("Subscription.Provider = %q, want %q", cfg.Subscription.Provider, defaultSubscriptionProvider)
+	}
+	if cfg.Subscription.GraceDays != defaultSubscriptionGraceDays {
+		t.Fatalf("Subscription.GraceDays = %d, want %d", cfg.Subscription.GraceDays, defaultSubscriptionGraceDays)
+	}
+	if cfg.SyncHealth.StaleAfterMinutes != defaultSyncStaleMinutes {
+		t.Fatalf("SyncHealth.StaleAfterMinutes = %d, want %d", cfg.SyncHealth.StaleAfterMinutes, defaultSyncStaleMinutes)
+	}
+	if cfg.Backup.MaxAgeHours != defaultBackupMaxAgeHours {
+		t.Fatalf("Backup.MaxAgeHours = %d, want %d", cfg.Backup.MaxAgeHours, defaultBackupMaxAgeHours)
+	}
+	if !cfg.Backup.DryRun {
+		t.Fatal("Backup.DryRun defaulted to false")
+	}
+	if cfg.DPDP.PIIRetentionDays != defaultDPPDRetentionDays {
+		t.Fatalf("DPDP.PIIRetentionDays = %d, want %d", cfg.DPDP.PIIRetentionDays, defaultDPPDRetentionDays)
+	}
 }
 
 func TestLoadAnthropicProviderRequiresAPIKey(t *testing.T) {
@@ -282,6 +306,52 @@ func TestLoadWhatsAppProviderRejectsInvalidCaps(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "WHATSAPP_DAILY_CAP") {
 		t.Fatalf("error = %q, want WHATSAPP_DAILY_CAP", err)
+	}
+}
+
+func TestLoadGSTConfigRejectsInvalidProviderAndAttempts(t *testing.T) {
+	base := requiredConfigEnv()
+	base["GST_GSP_PROVIDER"] = "unknown"
+	_, err := load(mapLookup(base))
+	if err == nil || !strings.Contains(err.Error(), "GST_GSP_PROVIDER") {
+		t.Fatalf("error = %v, want GST_GSP_PROVIDER", err)
+	}
+
+	base = requiredConfigEnv()
+	base["GST_IRN_MAX_ATTEMPTS"] = "0"
+	_, err = load(mapLookup(base))
+	if err == nil || !strings.Contains(err.Error(), "GST_IRN_MAX_ATTEMPTS") {
+		t.Fatalf("error = %v, want GST_IRN_MAX_ATTEMPTS", err)
+	}
+}
+
+func TestLoadOperationalConfigRejectsInvalidValues(t *testing.T) {
+	for name, value := range map[string]string{
+		"SUBSCRIPTION_GRACE_DAYS":         "-1",
+		"SYNC_HEALTH_STALE_AFTER_MINUTES": "0",
+		"SYNC_HEALTH_OPEN_START_HOUR":     "24",
+		"BACKUP_MAX_AGE_HOURS":            "0",
+		"DPDP_PII_RETENTION_DAYS":         "0",
+	} {
+		env := requiredConfigEnv()
+		env[name] = value
+		_, err := load(mapLookup(env))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s error = %v, want env name", name, err)
+		}
+	}
+}
+
+func requiredConfigEnv() map[string]string {
+	return map[string]string{
+		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
+		"APP_DATABASE_URL":    "postgres://novotron_app:secret@localhost:5432/novotron?sslmode=disable",
+		"WORKER_DATABASE_URL": "postgres://novotron_worker:secret@localhost:5432/novotron?sslmode=disable",
+		"MINIO_ENDPOINT":      "http://localhost:9000",
+		"MINIO_BUCKET":        "novotron-test",
+		"MINIO_ACCESS_KEY":    "novotron",
+		"MINIO_SECRET_KEY":    "change-me-dev-minio",
+		"JWT_SECRET":          "test-secret-with-enough-entropy-for-local-use",
 	}
 }
 

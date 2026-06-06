@@ -32,12 +32,34 @@ const (
 
 // Projector rebuilds the mutable bill read model from immutable event rows.
 type Projector struct {
-	database *db.DB
+	database     *db.DB
+	paidBillHook PaidBillHook
 }
 
 // NewProjector creates a bill projector backed by the app database role.
 func NewProjector(database *db.DB) *Projector {
 	return &Projector{database: database}
+}
+
+// PaidBillProjection is the minimal paid-bill context emitted to downstream
+// compliance and operations hooks after the projection is durable.
+type PaidBillProjection struct {
+	BillID     string
+	OrgID      string
+	OutletID   string
+	StaffID    string
+	BillNumber string
+	NetMinor   int64
+	PaidAt     time.Time
+}
+
+// PaidBillHook is invoked inside the projection transaction after a bill is paid.
+type PaidBillHook func(context.Context, pgx.Tx, PaidBillProjection) error
+
+// NewProjectorWithPaidBillHook creates a projector that can enqueue downstream
+// paid-bill work without coupling billing to that package.
+func NewProjectorWithPaidBillHook(database *db.DB, hook PaidBillHook) *Projector {
+	return &Projector{database: database, paidBillHook: hook}
 }
 
 // ProjectOutboxEvent consumes the sync event outbox payload and rebuilds its bill.
@@ -103,7 +125,7 @@ func (p *Projector) ProjectBill(ctx context.Context, orgID string, billID string
 		if err != nil {
 			return err
 		}
-		return replaceBillProjection(txCtx, tx, state)
+		return replaceBillProjectionWithHook(txCtx, tx, state, p.paidBillHook)
 	})
 }
 
@@ -507,6 +529,10 @@ func recordPostPaymentEdit(state *billProjection, event eventRow, valueBefore in
 }
 
 func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection) error {
+	return replaceBillProjectionWithHook(ctx, tx, state, nil)
+}
+
+func replaceBillProjectionWithHook(ctx context.Context, tx pgx.Tx, state billProjection, hook PaidBillHook) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM payments WHERE bill_id = $1`, state.BillID); err != nil {
 		return fmt.Errorf("clear projected payments: %w", err)
 	}
@@ -599,6 +625,19 @@ func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection)
 	if state.Status == "PAID" {
 		if _, err := stock.DeriveRecipeConsumedForPaidBillInTx(ctx, tx, state.OrgID, state.BillID); err != nil {
 			return fmt.Errorf("derive recipe stock consumption: %w", err)
+		}
+		if hook != nil {
+			if err := hook(ctx, tx, PaidBillProjection{
+				BillID:     state.BillID,
+				OrgID:      state.OrgID,
+				OutletID:   state.OutletID,
+				StaffID:    state.StaffID,
+				BillNumber: state.BillNumber,
+				NetMinor:   state.NetMinor,
+				PaidAt:     state.PaidAt.Time,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 

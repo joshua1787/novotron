@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"novotron/backend/internal/alerts"
+	"novotron/backend/internal/config"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
@@ -89,6 +91,14 @@ func TestDefaultRegistryCanRegisterNotificationDelivery(t *testing.T) {
 
 	if _, ok := registry[notifications.DeliverJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", notifications.DeliverJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterGSTIRN(t *testing.T) {
+	registry := registerGSTIRN(defaultRegistry(), gst.NewService(nil, config.GSTConfig{}))
+
+	if _, ok := registry[gst.GenerateIRNJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", gst.GenerateIRNJobKind)
 	}
 }
 

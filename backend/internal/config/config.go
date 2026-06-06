@@ -25,18 +25,34 @@ const (
 	defaultWhatsAppDailyCap      = 20
 	defaultWhatsAppWindowCap     = 5
 	defaultWhatsAppWindowSeconds = 3600
+	defaultGSTEInvoiceEnabled    = "false"
+	defaultGSTGSPProvider        = "stub"
+	defaultGSTIRNMaxAttempts     = 3
+	defaultSubscriptionProvider  = "stub"
+	defaultSubscriptionGraceDays = 7
+	defaultSyncStaleMinutes      = 30
+	defaultSyncOpenStartHour     = 10
+	defaultSyncOpenEndHour       = 23
+	defaultBackupMaxAgeHours     = 24
+	defaultBackupDryRun          = "true"
+	defaultDPPDRetentionDays     = 365
 )
 
 // Config is the typed runtime configuration shared by backend processes.
 type Config struct {
-	Environment string
-	HTTP        HTTPConfig
-	Database    DatabaseConfig
-	MinIO       MinIOConfig
-	Auth        AuthConfig
-	AI          AIConfig
-	Notify      NotifyConfig
-	Log         LogConfig
+	Environment  string
+	HTTP         HTTPConfig
+	Database     DatabaseConfig
+	MinIO        MinIOConfig
+	Auth         AuthConfig
+	AI           AIConfig
+	Notify       NotifyConfig
+	GST          GSTConfig
+	Subscription SubscriptionConfig
+	SyncHealth   SyncHealthConfig
+	Backup       BackupConfig
+	DPDP         DPDPConfig
+	Log          LogConfig
 }
 
 // HTTPConfig contains HTTP listener settings.
@@ -86,6 +102,44 @@ type NotifyConfig struct {
 	WhatsAppDailyCap      int
 	WhatsAppWindowCap     int
 	WhatsAppWindowSeconds int
+}
+
+// GSTConfig contains GST e-invoice and export settings.
+type GSTConfig struct {
+	EInvoiceEnabled           bool
+	GSPProvider               string
+	IRNTurnoverThresholdMinor int64
+	IRNMaxAttempts            int
+	StubFailuresBeforeSuccess int
+	StubFailAlways            bool
+}
+
+// SubscriptionConfig contains platform subscription and dunning settings.
+type SubscriptionConfig struct {
+	Provider              string
+	RazorpayWebhookSecret string
+	GraceDays             int
+}
+
+// SyncHealthConfig controls device silence detection.
+type SyncHealthConfig struct {
+	StaleAfterMinutes int
+	OpenStartHour     int
+	OpenEndHour       int
+}
+
+// BackupConfig controls backup and restore-test jobs.
+type BackupConfig struct {
+	Command            string
+	OffsiteTarget      string
+	DryRun             bool
+	MaxAgeHours        int
+	RestoreTestCommand string
+}
+
+// DPDPConfig controls privacy retention automation.
+type DPDPConfig struct {
+	PIIRetentionDays int
 }
 
 // LogConfig contains structured logging settings.
@@ -139,6 +193,34 @@ func load(lookup lookupFunc) (Config, error) {
 			WhatsAppDailyCap:      optionalInt(lookup, "WHATSAPP_DAILY_CAP", defaultWhatsAppDailyCap),
 			WhatsAppWindowCap:     optionalInt(lookup, "WHATSAPP_WINDOW_CAP", defaultWhatsAppWindowCap),
 			WhatsAppWindowSeconds: optionalInt(lookup, "WHATSAPP_WINDOW_SECONDS", defaultWhatsAppWindowSeconds),
+		},
+		GST: GSTConfig{
+			EInvoiceEnabled:           optionalBool(lookup, "GST_EINVOICE_ENABLED", defaultGSTEInvoiceEnabled),
+			GSPProvider:               strings.ToLower(optionalString(lookup, "GST_GSP_PROVIDER", defaultGSTGSPProvider)),
+			IRNTurnoverThresholdMinor: optionalInt64(lookup, "GST_IRN_TURNOVER_THRESHOLD_MINOR", 0),
+			IRNMaxAttempts:            optionalInt(lookup, "GST_IRN_MAX_ATTEMPTS", defaultGSTIRNMaxAttempts),
+			StubFailuresBeforeSuccess: optionalInt(lookup, "GST_STUB_FAILURES_BEFORE_SUCCESS", 0),
+			StubFailAlways:            optionalBool(lookup, "GST_STUB_FAIL_ALWAYS", "false"),
+		},
+		Subscription: SubscriptionConfig{
+			Provider:              strings.ToLower(optionalString(lookup, "SUBSCRIPTION_PROVIDER", defaultSubscriptionProvider)),
+			RazorpayWebhookSecret: optionalString(lookup, "RAZORPAY_WEBHOOK_SECRET", ""),
+			GraceDays:             optionalInt(lookup, "SUBSCRIPTION_GRACE_DAYS", defaultSubscriptionGraceDays),
+		},
+		SyncHealth: SyncHealthConfig{
+			StaleAfterMinutes: optionalInt(lookup, "SYNC_HEALTH_STALE_AFTER_MINUTES", defaultSyncStaleMinutes),
+			OpenStartHour:     optionalInt(lookup, "SYNC_HEALTH_OPEN_START_HOUR", defaultSyncOpenStartHour),
+			OpenEndHour:       optionalInt(lookup, "SYNC_HEALTH_OPEN_END_HOUR", defaultSyncOpenEndHour),
+		},
+		Backup: BackupConfig{
+			Command:            optionalString(lookup, "BACKUP_COMMAND", ""),
+			OffsiteTarget:      optionalString(lookup, "BACKUP_OFFSITE_TARGET", ""),
+			DryRun:             optionalBool(lookup, "BACKUP_DRY_RUN", defaultBackupDryRun),
+			MaxAgeHours:        optionalInt(lookup, "BACKUP_MAX_AGE_HOURS", defaultBackupMaxAgeHours),
+			RestoreTestCommand: optionalString(lookup, "RESTORE_TEST_COMMAND", "./scripts/restore-test.sh"),
+		},
+		DPDP: DPDPConfig{
+			PIIRetentionDays: optionalInt(lookup, "DPDP_PII_RETENTION_DAYS", defaultDPPDRetentionDays),
 		},
 		Log: LogConfig{
 			Level: optionalString(lookup, "LOG_LEVEL", defaultLogLevel),
@@ -228,6 +310,49 @@ func validate(cfg Config) error {
 	if cfg.Notify.WhatsAppWindowSeconds <= 0 {
 		return fmt.Errorf("config validation failed: WHATSAPP_WINDOW_SECONDS must be greater than zero")
 	}
+	if cfg.GST.IRNTurnoverThresholdMinor < 0 {
+		return fmt.Errorf("config validation failed: GST_IRN_TURNOVER_THRESHOLD_MINOR must be non-negative")
+	}
+	if cfg.GST.IRNMaxAttempts <= 0 {
+		return fmt.Errorf("config validation failed: GST_IRN_MAX_ATTEMPTS must be greater than zero")
+	}
+	if cfg.GST.StubFailuresBeforeSuccess < 0 {
+		return fmt.Errorf("config validation failed: GST_STUB_FAILURES_BEFORE_SUCCESS must be non-negative")
+	}
+	switch cfg.GST.GSPProvider {
+	case "stub":
+	default:
+		return fmt.Errorf("config validation failed: GST_GSP_PROVIDER must be stub")
+	}
+	switch cfg.Subscription.Provider {
+	case "stub":
+	default:
+		return fmt.Errorf("config validation failed: SUBSCRIPTION_PROVIDER must be stub")
+	}
+	if cfg.Subscription.GraceDays < 0 {
+		return fmt.Errorf("config validation failed: SUBSCRIPTION_GRACE_DAYS must be non-negative")
+	}
+	if cfg.SyncHealth.StaleAfterMinutes <= 0 {
+		return fmt.Errorf("config validation failed: SYNC_HEALTH_STALE_AFTER_MINUTES must be greater than zero")
+	}
+	if cfg.SyncHealth.OpenStartHour < 0 || cfg.SyncHealth.OpenStartHour > 23 {
+		return fmt.Errorf("config validation failed: SYNC_HEALTH_OPEN_START_HOUR must be between 0 and 23")
+	}
+	if cfg.SyncHealth.OpenEndHour < 0 || cfg.SyncHealth.OpenEndHour > 23 {
+		return fmt.Errorf("config validation failed: SYNC_HEALTH_OPEN_END_HOUR must be between 0 and 23")
+	}
+	if cfg.SyncHealth.OpenStartHour == cfg.SyncHealth.OpenEndHour {
+		return fmt.Errorf("config validation failed: sync health open window must not be empty")
+	}
+	if cfg.Backup.MaxAgeHours <= 0 {
+		return fmt.Errorf("config validation failed: BACKUP_MAX_AGE_HOURS must be greater than zero")
+	}
+	if !cfg.Backup.DryRun && cfg.Backup.Command == "" {
+		return fmt.Errorf("config validation failed: BACKUP_COMMAND is required when BACKUP_DRY_RUN=false")
+	}
+	if cfg.DPDP.PIIRetentionDays <= 0 {
+		return fmt.Errorf("config validation failed: DPDP_PII_RETENTION_DAYS must be greater than zero")
+	}
 	switch cfg.AI.Provider {
 	case "fake":
 	case "anthropic":
@@ -286,6 +411,22 @@ func optionalInt(lookup lookupFunc, name string, fallback int) int {
 	parsed, err := strconv.Atoi(value)
 	if err != nil {
 		return 0
+	}
+	return parsed
+}
+
+func optionalInt64(lookup lookupFunc, name string, fallback int64) int64 {
+	value, ok := lookup(name)
+	if !ok {
+		return fallback
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return -1
 	}
 	return parsed
 }

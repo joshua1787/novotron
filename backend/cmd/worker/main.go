@@ -25,6 +25,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/notifications"
 	"novotron/backend/internal/rules"
@@ -175,6 +176,21 @@ func registerNotificationDelivery(registry Registry, service *notifications.Serv
 	return registry
 }
 
+func registerGSTIRN(registry Registry, service *gst.Service) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if service == nil {
+		return registry
+	}
+
+	registry[gst.GenerateIRNJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleGenerateIRNJob(ctx, job.Payload, job.Attempts, job.MaxAttempts)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -248,7 +264,8 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 
 	notificationService := newNotificationService(appDB, cfg)
-	registry := defaultRegistry(billing.NewProjector(appDB))
+	gstService := gst.NewService(appDB, cfg.GST)
+	registry := defaultRegistry(billing.NewProjectorWithPaidBillHook(appDB, gstService.EnqueueForPaidBill))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
 	registerAlertGenerator(registry, alerts.NewGeneratorWithNotifications(appDB, rules.NewEngine(appDB), narrator, notificationService))
 	registerAlertNarrationWorker(registry, alerts.NewNarrationWorker(appDB, narrator))
@@ -256,6 +273,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
 	registerDigestSnapshotter(registry, digest.NewServiceWithNotifier(appDB, notificationService))
 	registerNotificationDelivery(registry, notificationService)
+	registerGSTIRN(registry, gstService)
 	registerSchedulerMaintenance(registry, appDB)
 
 	worker := newWorker(pool, registry, logger)
