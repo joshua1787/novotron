@@ -9,6 +9,7 @@ ENV_FILE ?= deploy/.env.example
 COMPOSE_FILE := deploy/docker-compose.dev.yml
 GOOSE_DIR := backend/migrations
 SQLC_CONFIG := backend/sqlc/sqlc.yaml
+MOBILE_DIR := mobile
 
 export GOCACHE := $(GO_CACHE_DIR)
 export GOMODCACHE := $(GO_MOD_CACHE_DIR)
@@ -80,7 +81,7 @@ GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy ci tools
+.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -169,7 +170,26 @@ fmt-check:
 tidy:
 	go mod tidy
 
-ci: fmt-check lint sqlc-verify test
+flutter-get:
+	@if [ -f "$(MOBILE_DIR)/pubspec.yaml" ]; then \
+		cd "$(MOBILE_DIR)" && flutter pub get; \
+	else \
+		echo "mobile/pubspec.yaml not present; skipping"; \
+	fi
+
+flutter-analyze: flutter-get
+	@if [ -f "$(MOBILE_DIR)/pubspec.yaml" ]; then \
+		cd "$(MOBILE_DIR)" && flutter analyze; \
+	fi
+
+flutter-test: flutter-get
+	@if [ -f "$(MOBILE_DIR)/pubspec.yaml" ]; then \
+		cd "$(MOBILE_DIR)" && flutter test; \
+	fi
+
+mobile-ci: flutter-analyze flutter-test
+
+ci: fmt-check lint sqlc-verify test mobile-ci
 
 tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT)
 

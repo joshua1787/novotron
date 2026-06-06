@@ -20,6 +20,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
       - name: Cache Go tools and modules
         uses: actions/cache@v4
         with:

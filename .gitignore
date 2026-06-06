@@ -26,6 +26,7 @@ coverage.out
 .packages
 build/
 pubspec.lock
+!mobile/pubspec.lock
 
 # Node reference dependencies
 node_modules/
