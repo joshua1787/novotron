@@ -18,10 +18,7 @@ enum AppFlavor {
 }
 
 class AppConfig {
-  const AppConfig({
-    required this.flavor,
-    required this.apiBaseUrl,
-  });
+  const AppConfig({required this.flavor, required this.apiBaseUrl});
 
   factory AppConfig.fromEnvironment() {
     const flavorValue = String.fromEnvironment(

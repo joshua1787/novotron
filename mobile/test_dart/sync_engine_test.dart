@@ -98,33 +98,36 @@ void main() {
 
       final retry = await engine.syncOnce();
       expect(retry.status, SyncCycleStatus.retryScheduled);
-      expect(retry.pendingEvents, 1);
+      expect(retry.pendingEvents, 3);
       expect(retry.nextRetryAfter, const Duration(seconds: 2));
 
-      final afterFailure = await db.select(db.outboxEvents).getSingle();
-      expect(afterFailure.attempts, 1);
-      expect(afterFailure.status, 'PENDING');
+      final afterFailure = await db.select(db.outboxEvents).get();
+      expect(afterFailure.map((event) => event.attempts), everyElement(1));
+      expect(
+        afterFailure.map((event) => event.status),
+        everyElement('PENDING'),
+      );
 
       final synced = await engine.syncOnce();
       expect(synced.status, SyncCycleStatus.synced);
-      expect(synced.ackedEvents, 1);
+      expect(synced.ackedEvents, 3);
       expect(synced.pulledEvents, 1);
-      expect(uniqueEventIds, hasLength(1));
+      expect(uniqueEventIds, hasLength(3));
 
-      final afterAck = await db.select(db.outboxEvents).getSingle();
-      expect(afterAck.status, 'ACKED');
+      final afterAck = await db.select(db.outboxEvents).get();
+      expect(afterAck.map((event) => event.status), everyElement('ACKED'));
       final pulled = await db.select(db.serverEvents).get();
       expect(pulled.single.eventId, 'server-event-1');
       final cursor = await db.select(db.syncCursors).getSingle();
       expect(cursor.nextCursor, 701);
 
       await (db.update(db.outboxEvents)
-            ..where((event) => event.id.equals(afterAck.id)))
+            ..where((event) => event.id.equals(afterAck.first.id)))
           .write(const OutboxEventsCompanion(status: Value('PENDING')));
 
       final replayed = await engine.syncOnce();
       expect(replayed.status, SyncCycleStatus.synced);
-      expect(uniqueEventIds, hasLength(1));
+      expect(uniqueEventIds, hasLength(3));
       expect(pushCalls, 3);
     },
   );
@@ -135,18 +138,19 @@ void main() {
       httpCalls++;
       if (request.method == 'POST' && request.uri.path == '/v1/sync/push') {
         final body = await _readJson(request);
-        final event = (body['events'] as List<Object?>)
-            .cast<Map<String, Object?>>()
-            .single;
+        final events = (body['events'] as List<Object?>)
+            .cast<Map<String, Object?>>();
         await _writeJson(request, HttpStatus.ok, {
-          'acks': [
-            {
-              'event_id': event['event_id'],
-              'local_seq': event['local_seq'],
-              'server_seq': 901,
-            },
-          ],
-          'last_acked_local_seq': 1,
+          'acks': events
+              .map(
+                (event) => {
+                  'event_id': event['event_id'],
+                  'local_seq': event['local_seq'],
+                  'server_seq': 900 + (event['local_seq'] as int),
+                },
+              )
+              .toList(growable: false),
+          'last_acked_local_seq': 3,
         });
         return;
       }

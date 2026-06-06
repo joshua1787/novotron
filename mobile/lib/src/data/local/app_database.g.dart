@@ -73,6 +73,29 @@ class $LocalBillsTable extends LocalBills
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _discountPaiseMeta = const VerificationMeta(
+    'discountPaise',
+  );
+  @override
+  late final GeneratedColumn<int> discountPaise = GeneratedColumn<int>(
+    'discount_paise',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _discountReasonMeta = const VerificationMeta(
+    'discountReason',
+  );
+  @override
+  late final GeneratedColumn<String> discountReason = GeneratedColumn<String>(
+    'discount_reason',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _gstPaiseMeta = const VerificationMeta(
     'gstPaise',
   );
@@ -96,6 +119,49 @@ class $LocalBillsTable extends LocalBills
     type: DriftSqlType.int,
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _paidAtMeta = const VerificationMeta('paidAt');
+  @override
+  late final GeneratedColumn<DateTime> paidAt = GeneratedColumn<DateTime>(
+    'paid_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reversalReasonMeta = const VerificationMeta(
+    'reversalReason',
+  );
+  @override
+  late final GeneratedColumn<String> reversalReason = GeneratedColumn<String>(
+    'reversal_reason',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reversedByStaffIdMeta = const VerificationMeta(
+    'reversedByStaffId',
+  );
+  @override
+  late final GeneratedColumn<String> reversedByStaffId =
+      GeneratedColumn<String>(
+        'reversed_by_staff_id',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _reversedAtMeta = const VerificationMeta(
+    'reversedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> reversedAt = GeneratedColumn<DateTime>(
+    'reversed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
@@ -127,8 +193,14 @@ class $LocalBillsTable extends LocalBills
     staffId,
     status,
     subtotalPaise,
+    discountPaise,
+    discountReason,
     gstPaise,
     totalPaise,
+    paidAt,
+    reversalReason,
+    reversedByStaffId,
+    reversedAt,
     createdAt,
     updatedAt,
   ];
@@ -186,6 +258,24 @@ class $LocalBillsTable extends LocalBills
         ),
       );
     }
+    if (data.containsKey('discount_paise')) {
+      context.handle(
+        _discountPaiseMeta,
+        discountPaise.isAcceptableOrUnknown(
+          data['discount_paise']!,
+          _discountPaiseMeta,
+        ),
+      );
+    }
+    if (data.containsKey('discount_reason')) {
+      context.handle(
+        _discountReasonMeta,
+        discountReason.isAcceptableOrUnknown(
+          data['discount_reason']!,
+          _discountReasonMeta,
+        ),
+      );
+    }
     if (data.containsKey('gst_paise')) {
       context.handle(
         _gstPaiseMeta,
@@ -196,6 +286,36 @@ class $LocalBillsTable extends LocalBills
       context.handle(
         _totalPaiseMeta,
         totalPaise.isAcceptableOrUnknown(data['total_paise']!, _totalPaiseMeta),
+      );
+    }
+    if (data.containsKey('paid_at')) {
+      context.handle(
+        _paidAtMeta,
+        paidAt.isAcceptableOrUnknown(data['paid_at']!, _paidAtMeta),
+      );
+    }
+    if (data.containsKey('reversal_reason')) {
+      context.handle(
+        _reversalReasonMeta,
+        reversalReason.isAcceptableOrUnknown(
+          data['reversal_reason']!,
+          _reversalReasonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reversed_by_staff_id')) {
+      context.handle(
+        _reversedByStaffIdMeta,
+        reversedByStaffId.isAcceptableOrUnknown(
+          data['reversed_by_staff_id']!,
+          _reversedByStaffIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reversed_at')) {
+      context.handle(
+        _reversedAtMeta,
+        reversedAt.isAcceptableOrUnknown(data['reversed_at']!, _reversedAtMeta),
       );
     }
     if (data.containsKey('created_at')) {
@@ -247,6 +367,14 @@ class $LocalBillsTable extends LocalBills
         DriftSqlType.int,
         data['${effectivePrefix}subtotal_paise'],
       )!,
+      discountPaise: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}discount_paise'],
+      )!,
+      discountReason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}discount_reason'],
+      ),
       gstPaise: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}gst_paise'],
@@ -255,6 +383,22 @@ class $LocalBillsTable extends LocalBills
         DriftSqlType.int,
         data['${effectivePrefix}total_paise'],
       )!,
+      paidAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}paid_at'],
+      ),
+      reversalReason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reversal_reason'],
+      ),
+      reversedByStaffId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reversed_by_staff_id'],
+      ),
+      reversedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}reversed_at'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -279,8 +423,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
   final String? staffId;
   final String status;
   final int subtotalPaise;
+  final int discountPaise;
+  final String? discountReason;
   final int gstPaise;
   final int totalPaise;
+  final DateTime? paidAt;
+  final String? reversalReason;
+  final String? reversedByStaffId;
+  final DateTime? reversedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
   const LocalBill({
@@ -290,8 +440,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
     this.staffId,
     required this.status,
     required this.subtotalPaise,
+    required this.discountPaise,
+    this.discountReason,
     required this.gstPaise,
     required this.totalPaise,
+    this.paidAt,
+    this.reversalReason,
+    this.reversedByStaffId,
+    this.reversedAt,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -306,8 +462,24 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
     }
     map['status'] = Variable<String>(status);
     map['subtotal_paise'] = Variable<int>(subtotalPaise);
+    map['discount_paise'] = Variable<int>(discountPaise);
+    if (!nullToAbsent || discountReason != null) {
+      map['discount_reason'] = Variable<String>(discountReason);
+    }
     map['gst_paise'] = Variable<int>(gstPaise);
     map['total_paise'] = Variable<int>(totalPaise);
+    if (!nullToAbsent || paidAt != null) {
+      map['paid_at'] = Variable<DateTime>(paidAt);
+    }
+    if (!nullToAbsent || reversalReason != null) {
+      map['reversal_reason'] = Variable<String>(reversalReason);
+    }
+    if (!nullToAbsent || reversedByStaffId != null) {
+      map['reversed_by_staff_id'] = Variable<String>(reversedByStaffId);
+    }
+    if (!nullToAbsent || reversedAt != null) {
+      map['reversed_at'] = Variable<DateTime>(reversedAt);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
     return map;
@@ -323,8 +495,24 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
           : Value(staffId),
       status: Value(status),
       subtotalPaise: Value(subtotalPaise),
+      discountPaise: Value(discountPaise),
+      discountReason: discountReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(discountReason),
       gstPaise: Value(gstPaise),
       totalPaise: Value(totalPaise),
+      paidAt: paidAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paidAt),
+      reversalReason: reversalReason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reversalReason),
+      reversedByStaffId: reversedByStaffId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reversedByStaffId),
+      reversedAt: reversedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reversedAt),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
     );
@@ -342,8 +530,16 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
       staffId: serializer.fromJson<String?>(json['staffId']),
       status: serializer.fromJson<String>(json['status']),
       subtotalPaise: serializer.fromJson<int>(json['subtotalPaise']),
+      discountPaise: serializer.fromJson<int>(json['discountPaise']),
+      discountReason: serializer.fromJson<String?>(json['discountReason']),
       gstPaise: serializer.fromJson<int>(json['gstPaise']),
       totalPaise: serializer.fromJson<int>(json['totalPaise']),
+      paidAt: serializer.fromJson<DateTime?>(json['paidAt']),
+      reversalReason: serializer.fromJson<String?>(json['reversalReason']),
+      reversedByStaffId: serializer.fromJson<String?>(
+        json['reversedByStaffId'],
+      ),
+      reversedAt: serializer.fromJson<DateTime?>(json['reversedAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
@@ -358,8 +554,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
       'staffId': serializer.toJson<String?>(staffId),
       'status': serializer.toJson<String>(status),
       'subtotalPaise': serializer.toJson<int>(subtotalPaise),
+      'discountPaise': serializer.toJson<int>(discountPaise),
+      'discountReason': serializer.toJson<String?>(discountReason),
       'gstPaise': serializer.toJson<int>(gstPaise),
       'totalPaise': serializer.toJson<int>(totalPaise),
+      'paidAt': serializer.toJson<DateTime?>(paidAt),
+      'reversalReason': serializer.toJson<String?>(reversalReason),
+      'reversedByStaffId': serializer.toJson<String?>(reversedByStaffId),
+      'reversedAt': serializer.toJson<DateTime?>(reversedAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
@@ -372,8 +574,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
     Value<String?> staffId = const Value.absent(),
     String? status,
     int? subtotalPaise,
+    int? discountPaise,
+    Value<String?> discountReason = const Value.absent(),
     int? gstPaise,
     int? totalPaise,
+    Value<DateTime?> paidAt = const Value.absent(),
+    Value<String?> reversalReason = const Value.absent(),
+    Value<String?> reversedByStaffId = const Value.absent(),
+    Value<DateTime?> reversedAt = const Value.absent(),
     DateTime? createdAt,
     DateTime? updatedAt,
   }) => LocalBill(
@@ -383,8 +591,20 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
     staffId: staffId.present ? staffId.value : this.staffId,
     status: status ?? this.status,
     subtotalPaise: subtotalPaise ?? this.subtotalPaise,
+    discountPaise: discountPaise ?? this.discountPaise,
+    discountReason: discountReason.present
+        ? discountReason.value
+        : this.discountReason,
     gstPaise: gstPaise ?? this.gstPaise,
     totalPaise: totalPaise ?? this.totalPaise,
+    paidAt: paidAt.present ? paidAt.value : this.paidAt,
+    reversalReason: reversalReason.present
+        ? reversalReason.value
+        : this.reversalReason,
+    reversedByStaffId: reversedByStaffId.present
+        ? reversedByStaffId.value
+        : this.reversedByStaffId,
+    reversedAt: reversedAt.present ? reversedAt.value : this.reversedAt,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -398,10 +618,26 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
       subtotalPaise: data.subtotalPaise.present
           ? data.subtotalPaise.value
           : this.subtotalPaise,
+      discountPaise: data.discountPaise.present
+          ? data.discountPaise.value
+          : this.discountPaise,
+      discountReason: data.discountReason.present
+          ? data.discountReason.value
+          : this.discountReason,
       gstPaise: data.gstPaise.present ? data.gstPaise.value : this.gstPaise,
       totalPaise: data.totalPaise.present
           ? data.totalPaise.value
           : this.totalPaise,
+      paidAt: data.paidAt.present ? data.paidAt.value : this.paidAt,
+      reversalReason: data.reversalReason.present
+          ? data.reversalReason.value
+          : this.reversalReason,
+      reversedByStaffId: data.reversedByStaffId.present
+          ? data.reversedByStaffId.value
+          : this.reversedByStaffId,
+      reversedAt: data.reversedAt.present
+          ? data.reversedAt.value
+          : this.reversedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -416,8 +652,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
           ..write('staffId: $staffId, ')
           ..write('status: $status, ')
           ..write('subtotalPaise: $subtotalPaise, ')
+          ..write('discountPaise: $discountPaise, ')
+          ..write('discountReason: $discountReason, ')
           ..write('gstPaise: $gstPaise, ')
           ..write('totalPaise: $totalPaise, ')
+          ..write('paidAt: $paidAt, ')
+          ..write('reversalReason: $reversalReason, ')
+          ..write('reversedByStaffId: $reversedByStaffId, ')
+          ..write('reversedAt: $reversedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -432,8 +674,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
     staffId,
     status,
     subtotalPaise,
+    discountPaise,
+    discountReason,
     gstPaise,
     totalPaise,
+    paidAt,
+    reversalReason,
+    reversedByStaffId,
+    reversedAt,
     createdAt,
     updatedAt,
   );
@@ -447,8 +695,14 @@ class LocalBill extends DataClass implements Insertable<LocalBill> {
           other.staffId == this.staffId &&
           other.status == this.status &&
           other.subtotalPaise == this.subtotalPaise &&
+          other.discountPaise == this.discountPaise &&
+          other.discountReason == this.discountReason &&
           other.gstPaise == this.gstPaise &&
           other.totalPaise == this.totalPaise &&
+          other.paidAt == this.paidAt &&
+          other.reversalReason == this.reversalReason &&
+          other.reversedByStaffId == this.reversedByStaffId &&
+          other.reversedAt == this.reversedAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
 }
@@ -460,8 +714,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
   final Value<String?> staffId;
   final Value<String> status;
   final Value<int> subtotalPaise;
+  final Value<int> discountPaise;
+  final Value<String?> discountReason;
   final Value<int> gstPaise;
   final Value<int> totalPaise;
+  final Value<DateTime?> paidAt;
+  final Value<String?> reversalReason;
+  final Value<String?> reversedByStaffId;
+  final Value<DateTime?> reversedAt;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<int> rowid;
@@ -472,8 +732,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
     this.staffId = const Value.absent(),
     this.status = const Value.absent(),
     this.subtotalPaise = const Value.absent(),
+    this.discountPaise = const Value.absent(),
+    this.discountReason = const Value.absent(),
     this.gstPaise = const Value.absent(),
     this.totalPaise = const Value.absent(),
+    this.paidAt = const Value.absent(),
+    this.reversalReason = const Value.absent(),
+    this.reversedByStaffId = const Value.absent(),
+    this.reversedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -485,8 +751,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
     this.staffId = const Value.absent(),
     this.status = const Value.absent(),
     this.subtotalPaise = const Value.absent(),
+    this.discountPaise = const Value.absent(),
+    this.discountReason = const Value.absent(),
     this.gstPaise = const Value.absent(),
     this.totalPaise = const Value.absent(),
+    this.paidAt = const Value.absent(),
+    this.reversalReason = const Value.absent(),
+    this.reversedByStaffId = const Value.absent(),
+    this.reversedAt = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
     this.rowid = const Value.absent(),
@@ -502,8 +774,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
     Expression<String>? staffId,
     Expression<String>? status,
     Expression<int>? subtotalPaise,
+    Expression<int>? discountPaise,
+    Expression<String>? discountReason,
     Expression<int>? gstPaise,
     Expression<int>? totalPaise,
+    Expression<DateTime>? paidAt,
+    Expression<String>? reversalReason,
+    Expression<String>? reversedByStaffId,
+    Expression<DateTime>? reversedAt,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<int>? rowid,
@@ -515,8 +793,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
       if (staffId != null) 'staff_id': staffId,
       if (status != null) 'status': status,
       if (subtotalPaise != null) 'subtotal_paise': subtotalPaise,
+      if (discountPaise != null) 'discount_paise': discountPaise,
+      if (discountReason != null) 'discount_reason': discountReason,
       if (gstPaise != null) 'gst_paise': gstPaise,
       if (totalPaise != null) 'total_paise': totalPaise,
+      if (paidAt != null) 'paid_at': paidAt,
+      if (reversalReason != null) 'reversal_reason': reversalReason,
+      if (reversedByStaffId != null) 'reversed_by_staff_id': reversedByStaffId,
+      if (reversedAt != null) 'reversed_at': reversedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
@@ -530,8 +814,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
     Value<String?>? staffId,
     Value<String>? status,
     Value<int>? subtotalPaise,
+    Value<int>? discountPaise,
+    Value<String?>? discountReason,
     Value<int>? gstPaise,
     Value<int>? totalPaise,
+    Value<DateTime?>? paidAt,
+    Value<String?>? reversalReason,
+    Value<String?>? reversedByStaffId,
+    Value<DateTime?>? reversedAt,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
     Value<int>? rowid,
@@ -543,8 +833,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
       staffId: staffId ?? this.staffId,
       status: status ?? this.status,
       subtotalPaise: subtotalPaise ?? this.subtotalPaise,
+      discountPaise: discountPaise ?? this.discountPaise,
+      discountReason: discountReason ?? this.discountReason,
       gstPaise: gstPaise ?? this.gstPaise,
       totalPaise: totalPaise ?? this.totalPaise,
+      paidAt: paidAt ?? this.paidAt,
+      reversalReason: reversalReason ?? this.reversalReason,
+      reversedByStaffId: reversedByStaffId ?? this.reversedByStaffId,
+      reversedAt: reversedAt ?? this.reversedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
@@ -572,11 +868,29 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
     if (subtotalPaise.present) {
       map['subtotal_paise'] = Variable<int>(subtotalPaise.value);
     }
+    if (discountPaise.present) {
+      map['discount_paise'] = Variable<int>(discountPaise.value);
+    }
+    if (discountReason.present) {
+      map['discount_reason'] = Variable<String>(discountReason.value);
+    }
     if (gstPaise.present) {
       map['gst_paise'] = Variable<int>(gstPaise.value);
     }
     if (totalPaise.present) {
       map['total_paise'] = Variable<int>(totalPaise.value);
+    }
+    if (paidAt.present) {
+      map['paid_at'] = Variable<DateTime>(paidAt.value);
+    }
+    if (reversalReason.present) {
+      map['reversal_reason'] = Variable<String>(reversalReason.value);
+    }
+    if (reversedByStaffId.present) {
+      map['reversed_by_staff_id'] = Variable<String>(reversedByStaffId.value);
+    }
+    if (reversedAt.present) {
+      map['reversed_at'] = Variable<DateTime>(reversedAt.value);
     }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
@@ -599,8 +913,14 @@ class LocalBillsCompanion extends UpdateCompanion<LocalBill> {
           ..write('staffId: $staffId, ')
           ..write('status: $status, ')
           ..write('subtotalPaise: $subtotalPaise, ')
+          ..write('discountPaise: $discountPaise, ')
+          ..write('discountReason: $discountReason, ')
           ..write('gstPaise: $gstPaise, ')
           ..write('totalPaise: $totalPaise, ')
+          ..write('paidAt: $paidAt, ')
+          ..write('reversalReason: $reversalReason, ')
+          ..write('reversedByStaffId: $reversedByStaffId, ')
+          ..write('reversedAt: $reversedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
@@ -4244,8 +4564,14 @@ typedef $$LocalBillsTableCreateCompanionBuilder =
       Value<String?> staffId,
       Value<String> status,
       Value<int> subtotalPaise,
+      Value<int> discountPaise,
+      Value<String?> discountReason,
       Value<int> gstPaise,
       Value<int> totalPaise,
+      Value<DateTime?> paidAt,
+      Value<String?> reversalReason,
+      Value<String?> reversedByStaffId,
+      Value<DateTime?> reversedAt,
       required DateTime createdAt,
       required DateTime updatedAt,
       Value<int> rowid,
@@ -4258,8 +4584,14 @@ typedef $$LocalBillsTableUpdateCompanionBuilder =
       Value<String?> staffId,
       Value<String> status,
       Value<int> subtotalPaise,
+      Value<int> discountPaise,
+      Value<String?> discountReason,
       Value<int> gstPaise,
       Value<int> totalPaise,
+      Value<DateTime?> paidAt,
+      Value<String?> reversalReason,
+      Value<String?> reversedByStaffId,
+      Value<DateTime?> reversedAt,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
       Value<int> rowid,
@@ -4345,6 +4677,16 @@ class $$LocalBillsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get discountPaise => $composableBuilder(
+    column: $table.discountPaise,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get discountReason => $composableBuilder(
+    column: $table.discountReason,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<int> get gstPaise => $composableBuilder(
     column: $table.gstPaise,
     builder: (column) => ColumnFilters(column),
@@ -4352,6 +4694,26 @@ class $$LocalBillsTableFilterComposer
 
   ColumnFilters<int> get totalPaise => $composableBuilder(
     column: $table.totalPaise,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get paidAt => $composableBuilder(
+    column: $table.paidAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reversalReason => $composableBuilder(
+    column: $table.reversalReason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reversedByStaffId => $composableBuilder(
+    column: $table.reversedByStaffId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get reversedAt => $composableBuilder(
+    column: $table.reversedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4455,6 +4817,16 @@ class $$LocalBillsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get discountPaise => $composableBuilder(
+    column: $table.discountPaise,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get discountReason => $composableBuilder(
+    column: $table.discountReason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get gstPaise => $composableBuilder(
     column: $table.gstPaise,
     builder: (column) => ColumnOrderings(column),
@@ -4462,6 +4834,26 @@ class $$LocalBillsTableOrderingComposer
 
   ColumnOrderings<int> get totalPaise => $composableBuilder(
     column: $table.totalPaise,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get paidAt => $composableBuilder(
+    column: $table.paidAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reversalReason => $composableBuilder(
+    column: $table.reversalReason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reversedByStaffId => $composableBuilder(
+    column: $table.reversedByStaffId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get reversedAt => $composableBuilder(
+    column: $table.reversedAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -4505,11 +4897,39 @@ class $$LocalBillsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get discountPaise => $composableBuilder(
+    column: $table.discountPaise,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get discountReason => $composableBuilder(
+    column: $table.discountReason,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get gstPaise =>
       $composableBuilder(column: $table.gstPaise, builder: (column) => column);
 
   GeneratedColumn<int> get totalPaise => $composableBuilder(
     column: $table.totalPaise,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get paidAt =>
+      $composableBuilder(column: $table.paidAt, builder: (column) => column);
+
+  GeneratedColumn<String> get reversalReason => $composableBuilder(
+    column: $table.reversalReason,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reversedByStaffId => $composableBuilder(
+    column: $table.reversedByStaffId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get reversedAt => $composableBuilder(
+    column: $table.reversedAt,
     builder: (column) => column,
   );
 
@@ -4607,8 +5027,14 @@ class $$LocalBillsTableTableManager
                 Value<String?> staffId = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<int> subtotalPaise = const Value.absent(),
+                Value<int> discountPaise = const Value.absent(),
+                Value<String?> discountReason = const Value.absent(),
                 Value<int> gstPaise = const Value.absent(),
                 Value<int> totalPaise = const Value.absent(),
+                Value<DateTime?> paidAt = const Value.absent(),
+                Value<String?> reversalReason = const Value.absent(),
+                Value<String?> reversedByStaffId = const Value.absent(),
+                Value<DateTime?> reversedAt = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -4619,8 +5045,14 @@ class $$LocalBillsTableTableManager
                 staffId: staffId,
                 status: status,
                 subtotalPaise: subtotalPaise,
+                discountPaise: discountPaise,
+                discountReason: discountReason,
                 gstPaise: gstPaise,
                 totalPaise: totalPaise,
+                paidAt: paidAt,
+                reversalReason: reversalReason,
+                reversedByStaffId: reversedByStaffId,
+                reversedAt: reversedAt,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 rowid: rowid,
@@ -4633,8 +5065,14 @@ class $$LocalBillsTableTableManager
                 Value<String?> staffId = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<int> subtotalPaise = const Value.absent(),
+                Value<int> discountPaise = const Value.absent(),
+                Value<String?> discountReason = const Value.absent(),
                 Value<int> gstPaise = const Value.absent(),
                 Value<int> totalPaise = const Value.absent(),
+                Value<DateTime?> paidAt = const Value.absent(),
+                Value<String?> reversalReason = const Value.absent(),
+                Value<String?> reversedByStaffId = const Value.absent(),
+                Value<DateTime?> reversedAt = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
                 Value<int> rowid = const Value.absent(),
@@ -4645,8 +5083,14 @@ class $$LocalBillsTableTableManager
                 staffId: staffId,
                 status: status,
                 subtotalPaise: subtotalPaise,
+                discountPaise: discountPaise,
+                discountReason: discountReason,
                 gstPaise: gstPaise,
                 totalPaise: totalPaise,
+                paidAt: paidAt,
+                reversalReason: reversalReason,
+                reversedByStaffId: reversedByStaffId,
+                reversedAt: reversedAt,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
                 rowid: rowid,

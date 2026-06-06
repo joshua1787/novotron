@@ -9,8 +9,14 @@ class LocalBills extends Table {
   TextColumn get staffId => text().nullable()();
   TextColumn get status => text().withDefault(const Constant('OPEN'))();
   IntColumn get subtotalPaise => integer().withDefault(const Constant(0))();
+  IntColumn get discountPaise => integer().withDefault(const Constant(0))();
+  TextColumn get discountReason => text().nullable()();
   IntColumn get gstPaise => integer().withDefault(const Constant(0))();
   IntColumn get totalPaise => integer().withDefault(const Constant(0))();
+  DateTimeColumn get paidAt => dateTime().nullable()();
+  TextColumn get reversalReason => text().nullable()();
+  TextColumn get reversedByStaffId => text().nullable()();
+  DateTimeColumn get reversedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
 
@@ -141,7 +147,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -152,6 +158,14 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(syncCursors);
         await m.createTable(deviceIdentities);
         await m.createTable(syncStates);
+      }
+      if (from < 3) {
+        await m.addColumn(localBills, localBills.discountPaise);
+        await m.addColumn(localBills, localBills.discountReason);
+        await m.addColumn(localBills, localBills.paidAt);
+        await m.addColumn(localBills, localBills.reversalReason);
+        await m.addColumn(localBills, localBills.reversedByStaffId);
+        await m.addColumn(localBills, localBills.reversedAt);
       }
     },
     beforeOpen: (details) async {

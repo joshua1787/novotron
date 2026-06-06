@@ -28,9 +28,7 @@ void main() {
             gstRateBps: 500,
           ),
         ],
-        payments: [
-          OfflinePaymentDraft(method: 'CASH', amountPaise: 10500),
-        ],
+        payments: [OfflinePaymentDraft(method: 'CASH', amountPaise: 10500)],
       ),
     );
 
@@ -49,9 +47,12 @@ void main() {
     expect(bills.single.totalPaise, 10500);
     expect(lines.single.billId, billId);
     expect(payments.single.amountPaise, 10500);
-    expect(outbox, hasLength(1));
-    expect(outbox.single.eventType, 'bill.created');
-    expect(outbox.single.localSeq, 1);
-    expect(outbox.single.status, 'PENDING');
+    expect(outbox.map((event) => event.eventType), [
+      billOpenedEvent,
+      lineAddedEvent,
+      paymentTakenEvent,
+    ]);
+    expect(outbox.map((event) => event.localSeq), [1, 2, 3]);
+    expect(outbox.every((event) => event.status == 'PENDING'), isTrue);
   });
 }
