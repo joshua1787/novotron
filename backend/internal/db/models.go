@@ -318,6 +318,20 @@ type RulePrecisionDecision struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type ScheduledJobRun struct {
+	ID          int64
+	JobKey      string
+	ScopeKey    string
+	WindowStart pgtype.Timestamptz
+	WindowEnd   pgtype.Timestamptz
+	OrgID       pgtype.UUID
+	OutletID    pgtype.UUID
+	JobKind     string
+	Payload     []byte
+	JobID       pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+}
+
 type ShiftSession struct {
 	ID                pgtype.UUID
 	OrgID             pgtype.UUID

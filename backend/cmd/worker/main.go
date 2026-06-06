@@ -256,8 +256,11 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerStockVarianceReviewer(registry, stock.NewVarianceReviewer(appDB))
 	registerDigestSnapshotter(registry, digest.NewServiceWithNotifier(appDB, notificationService))
 	registerNotificationDelivery(registry, notificationService)
+	registerSchedulerMaintenance(registry, appDB)
 
 	worker := newWorker(pool, registry, logger)
+	scheduler := newScheduler(pool, logger)
+	go scheduler.Run(ctx)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
 	return worker.Run(ctx)
 }
