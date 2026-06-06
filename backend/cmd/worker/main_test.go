@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	workerTestOrgNoop = "13000000-0000-0000-0000-000000000001"
-	workerTestOrgFail = "13000000-0000-0000-0000-000000000002"
+	workerTestOrgNoop   = "13000000-0000-0000-0000-000000000001"
+	workerTestOrgFail   = "13000000-0000-0000-0000-000000000002"
+	workerTestOrgOutbox = "13000000-0000-0000-0000-000000000003"
 )
 
 func TestNewWorkerPoolRequiresWorkerRole(t *testing.T) {
@@ -190,6 +191,61 @@ func TestWorkerRetriesThenMarksJobDead(t *testing.T) {
 	if !lastError.Valid || lastError.String != "handler failed" {
 		t.Fatalf("last_error after final failure = %#v, want handler failed", lastError)
 	}
+	kind, attempts, deadLetterError := loadDeadLetterState(t, ctx, adminPool, jobID)
+	if kind != "always_error" {
+		t.Fatalf("dead letter kind = %q, want always_error", kind)
+	}
+	if attempts != 2 {
+		t.Fatalf("dead letter attempts = %d, want 2", attempts)
+	}
+	if deadLetterError != "handler failed" {
+		t.Fatalf("dead letter last_error = %q, want handler failed", deadLetterError)
+	}
+}
+
+func TestOutboxPublisherEnqueuesAlertSignalJobsOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	adminPool := openAdminPool(t, ctx)
+	defer adminPool.Close()
+	workerPool := openWorkerPool(t, ctx)
+	defer workerPool.Close()
+
+	cleanupWorkerFixtures(t, ctx, adminPool, workerTestOrgOutbox)
+	defer cleanupWorkerFixtures(t, ctx, adminPool, workerTestOrgOutbox)
+	outboxID := seedOutboxSignal(t, ctx, adminPool, workerTestOrgOutbox, "post_payment_edit")
+	ignoredOutboxID := seedOutboxSignal(t, ctx, adminPool, workerTestOrgOutbox, "events.bill_opened")
+
+	publisher := newOutboxPublisher(workerPool, testLogger())
+	publisher.batchSize = 10000
+
+	dispatches, err := publisher.EnqueueDue(ctx)
+	if err != nil {
+		t.Fatalf("EnqueueDue first: %v", err)
+	}
+	if !hasOutboxDispatch(dispatches, outboxID, "post_payment_edit") {
+		t.Fatalf("first dispatches = %+v, want outbox %d post_payment_edit", dispatches, outboxID)
+	}
+
+	dispatches, err = publisher.EnqueueDue(ctx)
+	if err != nil {
+		t.Fatalf("EnqueueDue second: %v", err)
+	}
+	if hasOutboxDispatch(dispatches, outboxID, "post_payment_edit") {
+		t.Fatalf("second dispatches = %+v, want no duplicate for outbox %d", dispatches, outboxID)
+	}
+	assertOutboxDispatchState(t, ctx, adminPool, workerTestOrgOutbox, outboxID, ignoredOutboxID)
+}
+
+func hasOutboxDispatch(dispatches []outboxDispatch, outboxID int64, topic string) bool {
+	for _, dispatch := range dispatches {
+		if dispatch.OutboxID == outboxID && dispatch.Topic == topic {
+			return true
+		}
+	}
+
+	return false
 }
 
 func openAdminPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
@@ -212,6 +268,10 @@ func openAdminPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	var migrated bool
 	if err := pool.QueryRow(ctx, `
 		SELECT to_regclass('public.jobs') IS NOT NULL
+			AND to_regclass('public.outbox_dispatches') IS NOT NULL
+			AND to_regclass('public.job_dead_letters') IS NOT NULL
+			AND to_regprocedure('public.enqueue_unpublished_alert_outbox(integer)') IS NOT NULL
+			AND to_regprocedure('public.record_job_dead_letter(bigint, timestamp with time zone)') IS NOT NULL
 			AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'novotron_worker')
 	`).Scan(&migrated); err != nil {
 		pool.Close()
@@ -219,7 +279,7 @@ func openAdminPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	}
 	if !migrated {
 		pool.Close()
-		t.Skip("jobs table or novotron_worker role is not migrated")
+		t.Skip("worker queue reliability schema is not migrated")
 	}
 
 	return pool
@@ -266,6 +326,24 @@ func seedWorkerJob(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID,
 func cleanupWorkerFixtures(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID string) {
 	t.Helper()
 
+	if _, err := pool.Exec(ctx, `
+		DELETE FROM job_dead_letters
+		WHERE org_id = $1
+		   OR job_id IN (SELECT id FROM jobs WHERE org_id = $1)
+	`, orgID); err != nil {
+		t.Fatalf("delete worker test dead letters: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		DELETE FROM outbox_dispatches
+		WHERE org_id = $1
+		   OR job_id IN (SELECT id FROM jobs WHERE org_id = $1)
+		   OR outbox_id IN (SELECT id FROM outbox WHERE org_id = $1)
+	`, orgID); err != nil {
+		t.Fatalf("delete worker test outbox dispatches: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM outbox WHERE org_id = $1`, orgID); err != nil {
+		t.Fatalf("delete worker test outbox rows: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE org_id = $1`, orgID); err != nil {
 		t.Fatalf("delete worker test jobs: %v", err)
 	}
@@ -289,6 +367,93 @@ func loadJobState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, jobID i
 	}
 
 	return status, attempts, lastError
+}
+
+func seedOutboxSignal(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID string, topic string) int64 {
+	t.Helper()
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO organizations (id, name, gstin)
+		VALUES ($1, 'Outbox Publisher Test Org', '29ABCDE1234F1Z5')
+		ON CONFLICT (id) DO NOTHING
+	`, orgID); err != nil {
+		t.Fatalf("insert outbox test org: %v", err)
+	}
+
+	var outboxID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO outbox (org_id, topic, payload)
+		VALUES ($1, $2, '{"signal":"post_payment_edit"}'::jsonb)
+		RETURNING id
+	`, orgID, topic).Scan(&outboxID); err != nil {
+		t.Fatalf("insert outbox signal: %v", err)
+	}
+
+	return outboxID
+}
+
+func assertOutboxDispatchState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, orgID string, outboxID int64, ignoredOutboxID int64) {
+	t.Helper()
+
+	var dispatches int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM outbox_dispatches
+		WHERE org_id = $1
+		  AND outbox_id = $2
+		  AND topic = 'post_payment_edit'
+		  AND job_kind = $3
+		  AND (job_payload->>'outbox_id')::bigint = $2
+	`, orgID, outboxID, alerts.GenerateAlertsJobKind).Scan(&dispatches); err != nil {
+		t.Fatalf("count outbox dispatches: %v", err)
+	}
+	if dispatches != 1 {
+		t.Fatalf("outbox dispatches = %d, want 1", dispatches)
+	}
+
+	var jobs int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM jobs
+		WHERE org_id = $1
+		  AND kind = $2
+		  AND payload->>'org_id' = $1::text
+		  AND (payload->>'outbox_id')::bigint = $3
+	`, orgID, alerts.GenerateAlertsJobKind, outboxID).Scan(&jobs); err != nil {
+		t.Fatalf("count alert generation jobs: %v", err)
+	}
+	if jobs != 1 {
+		t.Fatalf("alert generation jobs = %d, want 1", jobs)
+	}
+
+	var ignoredDispatches int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM outbox_dispatches
+		WHERE outbox_id = $1
+	`, ignoredOutboxID).Scan(&ignoredDispatches); err != nil {
+		t.Fatalf("count ignored outbox dispatches: %v", err)
+	}
+	if ignoredDispatches != 0 {
+		t.Fatalf("ignored outbox dispatches = %d, want 0", ignoredDispatches)
+	}
+}
+
+func loadDeadLetterState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, jobID int64) (string, int32, string) {
+	t.Helper()
+
+	var kind string
+	var attempts int32
+	var lastError string
+	if err := pool.QueryRow(ctx, `
+		SELECT kind, attempts, last_error
+		FROM job_dead_letters
+		WHERE job_id = $1
+	`, jobID).Scan(&kind, &attempts, &lastError); err != nil {
+		t.Fatalf("load dead letter state: %v", err)
+	}
+
+	return kind, attempts, lastError
 }
 
 func testLogger() *slog.Logger {

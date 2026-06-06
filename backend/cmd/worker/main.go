@@ -260,7 +260,9 @@ func run(ctx context.Context, logOutput io.Writer) error {
 
 	worker := newWorker(pool, registry, logger)
 	scheduler := newScheduler(pool, logger)
+	outboxPublisher := newOutboxPublisher(pool, logger)
 	go scheduler.Run(ctx)
+	go outboxPublisher.Run(ctx)
 	logger.InfoContext(ctx, "worker_started", "worker_id", worker.workerID)
 	return worker.Run(ctx)
 }
@@ -469,6 +471,9 @@ func (w *Worker) markJobFailed(ctx context.Context, tx pgx.Tx, job Job, cause er
 			WHERE id = $1
 		`, job.ID, job.MaxAttempts, w.now().UTC(), cause.Error()); err != nil {
 			return fmt.Errorf("mark job dead: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT record_job_dead_letter($1, $2)`, job.ID, w.now().UTC()); err != nil {
+			return fmt.Errorf("record job dead letter: %w", err)
 		}
 		return nil
 	}

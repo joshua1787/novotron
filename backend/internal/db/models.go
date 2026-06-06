@@ -206,6 +206,20 @@ type Job struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type JobDeadLetter struct {
+	ID          int64
+	JobID       int64
+	OrgID       pgtype.UUID
+	Kind        string
+	Payload     []byte
+	Attempts    int32
+	MaxAttempts int32
+	LastError   string
+	FailedAt    pgtype.Timestamptz
+	AlertedAt   pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+}
+
 type MenuItem struct {
 	ID         pgtype.UUID
 	OrgID      pgtype.UUID
@@ -262,6 +276,17 @@ type Outbox struct {
 	Payload     []byte
 	CreatedAt   pgtype.Timestamptz
 	PublishedAt pgtype.Timestamptz
+}
+
+type OutboxDispatch struct {
+	ID         int64
+	OutboxID   int64
+	OrgID      pgtype.UUID
+	Topic      string
+	JobKind    string
+	JobPayload []byte
+	JobID      pgtype.Int8
+	CreatedAt  pgtype.Timestamptz
 }
 
 type Outlet struct {

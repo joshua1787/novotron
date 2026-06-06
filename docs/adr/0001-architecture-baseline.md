@@ -24,6 +24,10 @@ a new ADR before implementation.
   with `SELECT ... FOR UPDATE SKIP LOCKED`.
 - External broker rule: no NATS or Redis until a measured bottleneck is recorded
   in a later ADR.
+- Outbox reliability: the database is the source of truth. Outbox rows are
+  dispatched to consumer jobs with a durable `outbox_dispatches` idempotency
+  record, and poison jobs are moved to `DEAD` with a `job_dead_letters` record
+  for alerting and operator follow-up.
 - Object storage: MinIO using the S3 API.
 - Reverse proxy and TLS: Caddy with automatic Let's Encrypt certificates.
 - Mobile and desktop client: Flutter with Drift over SQLite for local storage.
@@ -54,10 +58,21 @@ a new ADR before implementation.
 - The system avoids extra runtime infrastructure until evidence justifies it.
 - AI integration remains optional at runtime because deterministic rules and
   fallback narratives are the source of truth.
+- A broker such as NATS or Redis is deliberately deferred. Today the workload is
+  single-cluster, tenant-safe ordering matters more than raw throughput, and
+  Postgres already participates in the same transaction boundary as events,
+  alerts, and jobs. Promoting to an external broker is appropriate only after
+  production metrics show sustained queue lag or lock contention that cannot be
+  fixed with indexes, batching, or worker concurrency.
 
 ## Review Triggers
 
 - Postgres outbox or jobs polling becomes a measured production bottleneck.
+- Queue depth remains above the configured SLO for more than one business peak
+  after worker concurrency and batch-size tuning.
+- Outbox dispatch lock waits or dead tuples materially affect API write latency.
+- A new integration requires fan-out, delayed delivery, or cross-region
+  messaging semantics that Postgres polling cannot provide cleanly.
 - The mobile sync model cannot meet offline sales or conflict-resolution needs.
 - Compliance, billing, or deployment requirements force a stack change.
 - A proposed dependency adds a new required production service.
