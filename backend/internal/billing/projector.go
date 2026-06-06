@@ -528,10 +528,6 @@ func recordPostPaymentEdit(state *billProjection, event eventRow, valueBefore in
 	})
 }
 
-func replaceBillProjection(ctx context.Context, tx pgx.Tx, state billProjection) error {
-	return replaceBillProjectionWithHook(ctx, tx, state, nil)
-}
-
 func replaceBillProjectionWithHook(ctx context.Context, tx pgx.Tx, state billProjection, hook PaidBillHook) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM payments WHERE bill_id = $1`, state.BillID); err != nil {
 		return fmt.Errorf("clear projected payments: %w", err)

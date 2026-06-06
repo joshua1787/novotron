@@ -78,7 +78,9 @@ func (w *S3ObjectWriter) PutObject(ctx context.Context, objectKey string, conten
 	if err != nil {
 		return StoredObject{}, fmt.Errorf("put object: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		_ = response.Body.Close()
+	}()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return StoredObject{}, fmt.Errorf("put object %q failed with status %d: %s", objectKey, response.StatusCode, strings.TrimSpace(string(message)))

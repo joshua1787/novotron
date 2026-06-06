@@ -111,7 +111,7 @@ GOVULNCHECK := $(BIN_DIR)/govulncheck
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down prod-config prod-up prod-down deploy migrate migrate-down migrate-status seed-demo sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down prod-config prod-up prod-down deploy migrate migrate-down migrate-status seed-demo sqlc sqlc-verify run-api run-worker backup restore-test test e2e lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -210,6 +210,9 @@ restore-test:
 test:
 	go test -count=1 ./...
 
+e2e:
+	NOVOTRON_E2E=true go test -count=1 ./backend/e2e
+
 lint: $(GOLANGCI_LINT)
 	"$(GOLANGCI_LINT)" run ./...
 
@@ -257,7 +260,7 @@ dart-test: flutter-get
 
 mobile-ci: flutter-analyze flutter-test dart-test
 
-ci: gitleaks govulncheck fmt-check lint sqlc-verify test mobile-ci
+ci: gitleaks govulncheck fmt-check lint sqlc-verify test e2e mobile-ci
 
 tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT) $(GITLEAKS) $(GOVULNCHECK)
 
