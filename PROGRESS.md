@@ -81,3 +81,4 @@ M24.2 ✅ Restore-test script, weekly scheduler job, and backup run evidence (20
 M25.1 ✅ Secrets & encryption (2026-06-06)
 M25.2 ✅ DPDP controls (2026-06-06)
 M25.3 ✅ Security review pass (2026-06-06)
+M26.1 ✅ Production compose + Caddy (2026-06-06)

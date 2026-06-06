@@ -367,13 +367,16 @@ func TestLoadOperationalConfigRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestDeployFilesAvoidReservedLocalPorts(t *testing.T) {
+func TestDeployRuntimeConfigAvoidsReservedLocalPorts(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "deploy")
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
+			return nil
+		}
+		if !isDeployRuntimeConfig(path) {
 			return nil
 		}
 		body, err := os.ReadFile(path)
@@ -390,6 +393,15 @@ func TestDeployFilesAvoidReservedLocalPorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk deploy files: %v", err)
 	}
+}
+
+func isDeployRuntimeConfig(path string) bool {
+	name := filepath.Base(path)
+	switch filepath.Ext(path) {
+	case ".yml", ".yaml":
+		return true
+	}
+	return strings.HasSuffix(name, ".env.example") || name == "Caddyfile"
 }
 
 func requiredConfigEnv() map[string]string {

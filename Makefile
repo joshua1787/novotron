@@ -8,6 +8,8 @@ GOLANGCI_LINT_CACHE_DIR := $(CURDIR)/.cache/golangci-lint
 ENV_FILE ?= deploy/.env.example
 COMPOSE_FILE := deploy/docker-compose.dev.yml
 OBSERVABILITY_COMPOSE_FILE := deploy/docker-compose.observability.yml
+PROD_COMPOSE_FILE := deploy/docker-compose.prod.yml
+PROD_ENV_FILE ?= deploy/prod.env.example
 GOOSE_DIR := backend/migrations
 SQLC_CONFIG := backend/sqlc/sqlc.yaml
 MOBILE_DIR := mobile
@@ -108,7 +110,7 @@ GOVULNCHECK := $(BIN_DIR)/govulncheck
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down prod-config prod-up prod-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -121,6 +123,15 @@ observability:
 
 observability-down:
 	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) down
+
+prod-config:
+	docker compose -f $(PROD_COMPOSE_FILE) --env-file $(PROD_ENV_FILE) config >/dev/null
+
+prod-up:
+	docker compose -f $(PROD_COMPOSE_FILE) --env-file $(PROD_ENV_FILE) up -d --wait --wait-timeout 240
+
+prod-down:
+	docker compose -f $(PROD_COMPOSE_FILE) --env-file $(PROD_ENV_FILE) down
 
 migrate:
 	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \

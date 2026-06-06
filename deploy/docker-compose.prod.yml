@@ -1,0 +1,305 @@
+name: novotron
+
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  HTTP_ADDR: :8090
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: ${PROD_DATABASE_URL:-postgres://novotron_admin:${POSTGRES_PASSWORD:-change-me-dev}@postgres:5432/${POSTGRES_DB:-novotron}?sslmode=disable}
+  APP_DATABASE_URL: ${PROD_APP_DATABASE_URL:-postgres://novotron_app:change-me-dev-app@postgres:5432/${POSTGRES_DB:-novotron}?sslmode=disable}
+  WORKER_DATABASE_URL: ${PROD_WORKER_DATABASE_URL:-postgres://novotron_worker:change-me-dev-worker@postgres:5432/${POSTGRES_DB:-novotron}?sslmode=disable}
+  MINIO_ENDPOINT: http://minio:9000
+  MINIO_BUCKET: ${MINIO_BUCKET:-novotron-prod}
+  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-novotron}
+  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-change-me-dev-minio}
+  MINIO_REGION: ${MINIO_REGION:-us-east-1}
+  JWT_SECRET: ${JWT_SECRET:-replace-with-a-long-random-production-secret}
+  AI_PROVIDER: ${AI_PROVIDER:-fake}
+  AI_MODEL: ${AI_MODEL:-claude-3-5-haiku-latest}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  NTFY_BASE_URL: ${NTFY_BASE_URL:-http://ntfy}
+  NTFY_TOPIC: ${NTFY_TOPIC:-novotron-prod-alerts}
+  SMTP_HOST: ${SMTP_HOST:-localhost}
+  SMTP_PORT: ${SMTP_PORT:-25}
+  SMTP_FROM: ${SMTP_FROM:-alerts@novotron.local}
+  DIGEST_EMAIL_TO: ${DIGEST_EMAIL_TO:-owner@novotron.local}
+  WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
+  WHATSAPP_ENDPOINT: ${WHATSAPP_ENDPOINT:-}
+  WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+  WHATSAPP_DAILY_CAP: ${WHATSAPP_DAILY_CAP:-20}
+  WHATSAPP_WINDOW_CAP: ${WHATSAPP_WINDOW_CAP:-5}
+  WHATSAPP_WINDOW_SECONDS: ${WHATSAPP_WINDOW_SECONDS:-3600}
+  GST_EINVOICE_ENABLED: ${GST_EINVOICE_ENABLED:-false}
+  GST_GSP_PROVIDER: ${GST_GSP_PROVIDER:-stub}
+  GST_IRN_TURNOVER_THRESHOLD_MINOR: ${GST_IRN_TURNOVER_THRESHOLD_MINOR:-0}
+  GST_IRN_MAX_ATTEMPTS: ${GST_IRN_MAX_ATTEMPTS:-3}
+  GST_STUB_FAILURES_BEFORE_SUCCESS: ${GST_STUB_FAILURES_BEFORE_SUCCESS:-0}
+  GST_STUB_FAIL_ALWAYS: ${GST_STUB_FAIL_ALWAYS:-false}
+  SUBSCRIPTION_PROVIDER: ${SUBSCRIPTION_PROVIDER:-stub}
+  RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+  SUBSCRIPTION_GRACE_DAYS: ${SUBSCRIPTION_GRACE_DAYS:-7}
+  SYNC_HEALTH_STALE_AFTER_MINUTES: ${SYNC_HEALTH_STALE_AFTER_MINUTES:-30}
+  SYNC_HEALTH_OPEN_START_HOUR: ${SYNC_HEALTH_OPEN_START_HOUR:-10}
+  SYNC_HEALTH_OPEN_END_HOUR: ${SYNC_HEALTH_OPEN_END_HOUR:-23}
+  BACKUP_COMMAND: ${BACKUP_COMMAND:-/app/scripts/backup-walg.sh}
+  BACKUP_OFFSITE_TARGET: ${BACKUP_OFFSITE_TARGET:-s3://replace-with-offsite-bucket/novotron}
+  BACKUP_DRY_RUN: ${BACKUP_DRY_RUN:-true}
+  BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-24}
+  RESTORE_TEST_COMMAND: ${RESTORE_TEST_COMMAND:-/app/scripts/restore-test.sh}
+  DPDP_PII_RETENTION_DAYS: ${DPDP_PII_RETENTION_DAYS:-365}
+  GLITCHTIP_DSN: ${GLITCHTIP_DSN:-}
+  OBSERVABILITY_RELEASE: ${OBSERVABILITY_RELEASE:-local}
+  AWS_ENDPOINT: http://minio:9000
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-novotron}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-change-me-dev-minio}
+  AWS_S3_FORCE_PATH_STYLE: "true"
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-novotron}
+      POSTGRES_USER: ${POSTGRES_USER:-novotron_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-dev}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER:-novotron_admin} -d $${POSTGRES_DB:-novotron}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-novotron}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change-me-dev-minio}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  minio-init:
+    image: minio/mc:latest
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_BUCKET: ${MINIO_BUCKET:-novotron-prod}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-novotron}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-change-me-dev-minio}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set local http://minio:9000 "$${MINIO_ACCESS_KEY}" "$${MINIO_SECRET_KEY}"
+        mc mb --ignore-existing "local/$${MINIO_BUCKET}"
+
+  migrate:
+    image: ${NOVOTRON_MIGRATE_IMAGE:-novotron/migrate:local}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        BINARY: migrate
+    restart: "no"
+    command: ["up"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: ${NOVOTRON_API_IMAGE:-novotron/api:local}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        BINARY: api
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    expose:
+      - "8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8090/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+  worker:
+    image: ${NOVOTRON_WORKER_IMAGE:-novotron/worker:local}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        BINARY: worker
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_PUBLIC_BASE_URL:-https://${CADDY_DOMAIN:-localhost}/ntfy}
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+    volumes:
+      - ntfy_cache:/var/cache/ntfy
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    environment:
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-localhost}
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  loki:
+    image: grafana/loki:3.4.2
+    restart: unless-stopped
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+      - ./observability/loki/local-config.yaml:/etc/loki/local-config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3100/ready >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  promtail:
+    image: grafana/promtail:3.4.2
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./observability/promtail/config.yml:/etc/promtail/config.yml:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-grafana}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  backup:
+    image: ghcr.io/wal-g/wal-g:latest
+    restart: unless-stopped
+    profiles: ["backup"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-novotron}
+      PGUSER: ${POSTGRES_USER:-novotron_admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change-me-dev}
+      WALG_S3_PREFIX: ${WALG_S3_PREFIX:-s3://novotron-prod/postgres}
+      WALG_OFFSITE_S3_PREFIX: ${WALG_OFFSITE_S3_PREFIX:-s3://replace-with-offsite-bucket/novotron/postgres}
+      AWS_ENDPOINT: http://minio:9000
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-novotron}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-change-me-dev-minio}
+      AWS_S3_FORCE_PATH_STYLE: "true"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:ro
+    command: ["sh", "-lc", "wal-g --version && sleep infinity"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    restart: unless-stopped
+    environment:
+      UPTIME_KUMA_API_URL: http://api:8090
+      UPTIME_KUMA_READY_URL: http://api:8090/readyz
+      UPTIME_KUMA_HEALTH_URL: http://api:8090/healthz
+      UPTIME_KUMA_GRAFANA_URL: http://grafana:3000/api/health
+      UPTIME_KUMA_CADDY_READY_URL: https://caddy/readyz
+    volumes:
+      - uptime_kuma_data:/app/data
+      - ./uptime-kuma/monitors.json:/app/monitors.json:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  minio_data:
+  ntfy_cache:
+  caddy_data:
+  caddy_config:
+  loki_data:
+  grafana_data:
+  uptime_kuma_data:

@@ -1,0 +1,12 @@
+.cache
+.git
+.github
+.idea
+.vscode
+bin
+coverage.out
+dist
+mobile/.dart_tool
+mobile/build
+node_modules
+tmp
