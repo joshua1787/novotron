@@ -68,6 +68,18 @@ GLITCHTIP_DSN ?= $(shell sed -n 's/^GLITCHTIP_DSN=//p' $(ENV_FILE))
 export GLITCHTIP_DSN
 OBSERVABILITY_RELEASE ?= $(shell sed -n 's/^OBSERVABILITY_RELEASE=//p' $(ENV_FILE))
 export OBSERVABILITY_RELEASE
+BACKUP_COMMAND ?= $(shell sed -n 's/^BACKUP_COMMAND=//p' $(ENV_FILE))
+export BACKUP_COMMAND
+BACKUP_OFFSITE_TARGET ?= $(shell sed -n 's/^BACKUP_OFFSITE_TARGET=//p' $(ENV_FILE))
+export BACKUP_OFFSITE_TARGET
+BACKUP_DRY_RUN ?= $(shell sed -n 's/^BACKUP_DRY_RUN=//p' $(ENV_FILE))
+export BACKUP_DRY_RUN
+BACKUP_MAX_AGE_HOURS ?= $(shell sed -n 's/^BACKUP_MAX_AGE_HOURS=//p' $(ENV_FILE))
+export BACKUP_MAX_AGE_HOURS
+RESTORE_TEST_COMMAND ?= $(shell sed -n 's/^RESTORE_TEST_COMMAND=//p' $(ENV_FILE))
+export RESTORE_TEST_COMMAND
+DPDP_PII_RETENTION_DAYS ?= $(shell sed -n 's/^DPDP_PII_RETENTION_DAYS=//p' $(ENV_FILE))
+export DPDP_PII_RETENTION_DAYS
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose
@@ -86,7 +98,7 @@ GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -160,6 +172,12 @@ run-worker:
 	else \
 		echo "backend/cmd/worker/main.go not present yet; skipping until M2"; \
 	fi
+
+backup:
+	./scripts/backup-walg.sh
+
+restore-test:
+	./scripts/restore-test.sh
 
 test:
 	go test -count=1 ./...

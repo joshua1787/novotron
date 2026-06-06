@@ -1,0 +1,15 @@
+services:
+  backup:
+    image: ghcr.io/wal-g/wal-g:latest
+    container_name: novotron-backup
+    profiles: ["backup"]
+    env_file:
+      - ./backup/wal-g.env.example
+    environment:
+      PGDATA: /var/lib/postgresql/data
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:ro
+    command: ["sh", "-lc", "wal-g --version && sleep infinity"]
+
+volumes:
+  postgres_data:

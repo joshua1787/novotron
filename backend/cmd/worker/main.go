@@ -21,6 +21,7 @@ import (
 
 	"novotron/backend/internal/ai"
 	"novotron/backend/internal/alerts"
+	"novotron/backend/internal/backup"
 	"novotron/backend/internal/billing"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
@@ -207,6 +208,27 @@ func registerSyncHealthMonitor(registry Registry, monitor *synchealth.Monitor) R
 	return registry
 }
 
+func registerBackupService(registry Registry, service *backup.Service) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if service == nil {
+		return registry
+	}
+
+	registry[backup.TriggerJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleBackupJob(ctx, job.Payload)
+	}
+	registry[backup.CheckJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleCheckJob(ctx, job.Payload)
+	}
+	registry[backup.RestoreTestJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleRestoreTestJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -281,6 +303,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 
 	notificationService := newNotificationService(appDB, cfg)
 	gstService := gst.NewService(appDB, cfg.GST)
+	backupService := backup.NewService(appDB, cfg.Backup, notificationService)
 	registry := defaultRegistry(billing.NewProjectorWithPaidBillHook(appDB, gstService.EnqueueForPaidBill))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
 	registerAlertGenerator(registry, alerts.NewGeneratorWithNotifications(appDB, rules.NewEngine(appDB), narrator, notificationService))
@@ -291,6 +314,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerNotificationDelivery(registry, notificationService)
 	registerGSTIRN(registry, gstService)
 	registerSyncHealthMonitor(registry, synchealth.NewMonitor(appDB, cfg.SyncHealth, notificationService))
+	registerBackupService(registry, backupService)
 	registerSchedulerMaintenance(registry, appDB)
 
 	worker := newWorker(pool, registry, logger)

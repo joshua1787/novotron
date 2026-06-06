@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"novotron/backend/internal/alerts"
+	"novotron/backend/internal/backup"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/digest"
 	"novotron/backend/internal/gst"
@@ -108,6 +109,16 @@ func TestDefaultRegistryCanRegisterSyncHealthMonitor(t *testing.T) {
 
 	if _, ok := registry[synchealth.CheckJobKind]; !ok {
 		t.Fatalf("registry missing %q handler", synchealth.CheckJobKind)
+	}
+}
+
+func TestDefaultRegistryCanRegisterBackupService(t *testing.T) {
+	registry := registerBackupService(defaultRegistry(), backup.NewService(nil, config.BackupConfig{}, nil))
+
+	for _, kind := range []string{backup.TriggerJobKind, backup.CheckJobKind, backup.RestoreTestJobKind} {
+		if _, ok := registry[kind]; !ok {
+			t.Fatalf("registry missing %q handler", kind)
+		}
 	}
 }
 

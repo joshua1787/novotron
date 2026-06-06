@@ -69,6 +69,34 @@ func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
 	assertScheduledOnce(t, ctx, adminPool, "sync_health.check.quarter_hour", "outlet:"+schedulerTestOutlet, quarterHour, syncHealthCheckJobKind)
 }
 
+func TestSchedulerEnqueuesBackupMaintenance(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	adminPool := openAdminPool(t, ctx)
+	defer adminPool.Close()
+	workerPool := openWorkerPool(t, ctx)
+	defer workerPool.Close()
+	requireSchedulerMigration(t, ctx, adminPool)
+	requireBackupMigration(t, ctx, adminPool)
+
+	reference := time.Date(2035, 6, 15, 12, 0, 0, 0, time.UTC)
+	previousDay := time.Date(2035, 6, 14, 0, 0, 0, 0, time.UTC)
+	weekStart := time.Date(2035, 6, 11, 0, 0, 0, 0, time.UTC)
+	nextMonth := time.Date(2035, 7, 1, 0, 0, 0, 0, time.UTC)
+	cleanupScheduledWindow(t, ctx, adminPool, previousDay, nextMonth.AddDate(0, 1, 0))
+	defer cleanupScheduledWindow(t, ctx, adminPool, previousDay, nextMonth.AddDate(0, 1, 0))
+
+	scheduler := newScheduler(workerPool, testLogger())
+	if _, err := scheduler.EnqueueDue(ctx, reference); err != nil {
+		t.Fatalf("enqueue global backup maintenance: %v", err)
+	}
+
+	assertScheduledOnce(t, ctx, adminPool, "backup.trigger.daily", "global", previousDay, "backup.trigger")
+	assertScheduledOnce(t, ctx, adminPool, "backup.check.daily", "global", previousDay, "backup.check")
+	assertScheduledOnce(t, ctx, adminPool, "backup.restore_test.weekly", "global", weekStart, "backup.restore_test")
+}
+
 func requireSchedulerMigration(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 
@@ -80,6 +108,21 @@ func requireSchedulerMigration(t *testing.T, ctx context.Context, pool *pgxpool.
 	}
 	if !migrated {
 		t.Skip("scheduled_job_runs table is not migrated")
+	}
+}
+
+func requireBackupMigration(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+
+	var migrated bool
+	if err := pool.QueryRow(ctx, `
+		SELECT to_regclass('public.backup_runs') IS NOT NULL
+		  AND to_regprocedure('public.enqueue_due_backup_jobs(timestamptz)') IS NOT NULL
+	`).Scan(&migrated); err != nil {
+		t.Fatalf("check backup migration state: %v", err)
+	}
+	if !migrated {
+		t.Skip("backup restore migration is not migrated")
 	}
 }
 

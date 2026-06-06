@@ -17,7 +17,6 @@ const (
 	defaultSchedulerInterval = time.Minute
 
 	ensureEventPartitionJobKind = "maintenance.ensure_event_partition"
-	backupTriggerJobKind        = "backup.trigger"
 )
 
 type Scheduler struct {
@@ -91,6 +90,9 @@ func (s *Scheduler) EnqueueDue(ctx context.Context, reference time.Time) (int, e
 	query := `
 		SELECT job_key, scope_key, window_start, job_kind, job_id
 		FROM enqueue_due_scheduled_jobs($1)
+		UNION ALL
+		SELECT job_key, scope_key, window_start, job_kind, job_id
+		FROM enqueue_due_backup_jobs($1)
 	`
 	args := []any{reference.UTC()}
 	if strings.TrimSpace(s.orgID) != "" {
@@ -144,10 +146,6 @@ func registerSchedulerMaintenance(registry Registry, database *db.DB) Registry {
 
 	registry[ensureEventPartitionJobKind] = func(ctx context.Context, job Job) error {
 		return handleEnsureEventPartitionJob(ctx, database, job.Payload)
-	}
-	registry[backupTriggerJobKind] = func(context.Context, Job) error {
-		// M24 replaces this placeholder with the real backup trigger.
-		return nil
 	}
 
 	return registry

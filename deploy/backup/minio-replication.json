@@ -1,0 +1,19 @@
+{
+  "Rules": [
+    {
+      "ID": "replicate-novotron-object-data",
+      "Status": "Enabled",
+      "Priority": 10,
+      "DeleteMarkerReplication": {
+        "Status": "Enabled"
+      },
+      "Filter": {
+        "Prefix": ""
+      },
+      "Destination": {
+        "Bucket": "arn:aws:s3:::replace-with-offsite-bucket",
+        "StorageClass": "STANDARD"
+      }
+    }
+  ]
+}
