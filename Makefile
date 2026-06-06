@@ -81,7 +81,7 @@ GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test mobile-ci ci tools
+.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -187,7 +187,12 @@ flutter-test: flutter-get
 		cd "$(MOBILE_DIR)" && flutter test; \
 	fi
 
-mobile-ci: flutter-analyze flutter-test
+dart-test: flutter-get
+	@if [ -d "$(MOBILE_DIR)/test_dart" ]; then \
+		cd "$(MOBILE_DIR)" && dart run test test_dart; \
+	fi
+
+mobile-ci: flutter-analyze flutter-test dart-test
 
 ci: fmt-check lint sqlc-verify test mobile-ci
 
