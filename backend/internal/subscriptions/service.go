@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"novotron/backend/internal/auth"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 )
@@ -101,6 +102,25 @@ type WebhookResponse struct {
 	Duplicate              bool       `json:"duplicate"`
 }
 
+// OwnerAccessStatus tells the owner cockpit whether writes are allowed.
+type OwnerAccessStatus struct {
+	OrgID                string                 `json:"org_id"`
+	CheckedAt            time.Time              `json:"checked_at"`
+	OwnerCockpitReadOnly bool                   `json:"owner_cockpit_read_only"`
+	Reason               string                 `json:"reason,omitempty"`
+	Subscriptions        []SubscriptionSnapshot `json:"subscriptions"`
+}
+
+// SubscriptionSnapshot is the owner-visible subscription state for one outlet.
+type SubscriptionSnapshot struct {
+	OutletID           string     `json:"outlet_id"`
+	PlanCode           string     `json:"plan_code"`
+	Status             string     `json:"status"`
+	CurrentPeriodStart time.Time  `json:"current_period_start"`
+	CurrentPeriodEnd   time.Time  `json:"current_period_end"`
+	GraceUntil         *time.Time `json:"grace_until,omitempty"`
+}
+
 type normalizedWebhook struct {
 	EventID                string
 	Type                   string
@@ -115,6 +135,114 @@ type normalizedWebhook struct {
 	RawPayload             []byte
 }
 
+// OwnerAccess returns the dunning state for an org without using tenant RLS.
+func (s *Service) OwnerAccess(ctx context.Context, orgID string) (OwnerAccessStatus, error) {
+	if s == nil || s.database == nil {
+		return OwnerAccessStatus{}, fmt.Errorf("subscription service is not configured")
+	}
+	orgID = strings.TrimSpace(orgID)
+	if orgID == "" {
+		return OwnerAccessStatus{}, fmt.Errorf("org_id is required")
+	}
+
+	checkedAt := s.currentTime().UTC()
+	status := OwnerAccessStatus{
+		OrgID:         orgID,
+		CheckedAt:     checkedAt,
+		Subscriptions: []SubscriptionSnapshot{},
+	}
+	err := s.database.Tx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(txCtx, `
+			SELECT
+				outlet_id::text,
+				plan_code,
+				status,
+				current_period_start,
+				current_period_end,
+				grace_until
+			FROM platform_subscriptions
+			WHERE org_id = $1::uuid
+			ORDER BY outlet_id
+		`, orgID)
+		if err != nil {
+			return fmt.Errorf("query owner subscription status: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var snapshot SubscriptionSnapshot
+			if err := rows.Scan(
+				&snapshot.OutletID,
+				&snapshot.PlanCode,
+				&snapshot.Status,
+				&snapshot.CurrentPeriodStart,
+				&snapshot.CurrentPeriodEnd,
+				&snapshot.GraceUntil,
+			); err != nil {
+				return fmt.Errorf("scan owner subscription status: %w", err)
+			}
+			if subscriptionLocksOwnerWrites(snapshot, checkedAt) {
+				status.OwnerCockpitReadOnly = true
+				status.Reason = "subscription payment required"
+			}
+			status.Subscriptions = append(status.Subscriptions, snapshot)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read owner subscription status: %w", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return OwnerAccessStatus{}, err
+	}
+
+	return status, nil
+}
+
+// OwnerCockpitWriteGuard turns unsafe owner-cockpit requests read-only after grace.
+func (s *Service) OwnerCockpitWriteGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isSafeHTTPMethod(r.Method) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		principal, ok := auth.PrincipalFromContext(r.Context())
+		if !ok {
+			writeSubscriptionError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		status, err := s.OwnerAccess(r.Context(), principal.OrgID)
+		if err != nil {
+			writeSubscriptionError(w, http.StatusInternalServerError, "subscription status check failed")
+			return
+		}
+		if status.OwnerCockpitReadOnly {
+			w.Header().Set("X-Novotron-Owner-Cockpit", "read-only")
+			writeSubscriptionJSON(w, http.StatusPaymentRequired, status)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// HandleGetStatus processes GET /v1/subscription/status.
+func (s *Service) HandleGetStatus(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		writeSubscriptionError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	status, err := s.OwnerAccess(r.Context(), principal.OrgID)
+	if err != nil {
+		writeSubscriptionError(w, http.StatusInternalServerError, "subscription status check failed")
+		return
+	}
+
+	writeSubscriptionJSON(w, http.StatusOK, status)
+}
+
 // ApplyWebhook updates a platform subscription from a normalized webhook.
 func (s *Service) ApplyWebhook(ctx context.Context, event WebhookEvent) (WebhookResponse, error) {
 	body, err := json.Marshal(event)
@@ -127,6 +255,26 @@ func (s *Service) ApplyWebhook(ctx context.Context, event WebhookEvent) (Webhook
 	}
 
 	return s.applyNormalizedWebhook(ctx, normalized)
+}
+
+func subscriptionLocksOwnerWrites(snapshot SubscriptionSnapshot, checkedAt time.Time) bool {
+	switch snapshot.Status {
+	case StatusCanceled:
+		return true
+	case StatusPastDue:
+		return snapshot.GraceUntil == nil || !checkedAt.Before(snapshot.GraceUntil.UTC())
+	default:
+		return false
+	}
+}
+
+func isSafeHTTPMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
 }
 
 // HandleWebhook processes POST /v1/subscriptions/webhook.

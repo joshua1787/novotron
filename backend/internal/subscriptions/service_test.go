@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"novotron/backend/internal/auth"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 )
@@ -102,6 +105,103 @@ func TestServiceAppliesStubWebhookTransitions(t *testing.T) {
 	}
 	if restored.FailureCount != 0 {
 		t.Fatalf("failure count after recovery = %d, want 0", restored.FailureCount)
+	}
+}
+
+func TestServiceLocksOwnerCockpitWritesAfterGraceAndRestoresOnPayment(t *testing.T) {
+	adminDSN := os.Getenv("DATABASE_URL")
+	if adminDSN == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	appDSN := os.Getenv("APP_DATABASE_URL")
+	if appDSN == "" {
+		t.Skip("APP_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	adminConn := openSubscriptionAdmin(t, ctx, adminDSN)
+	defer closeSubscriptionAdmin(t, adminConn)
+	if !subscriptionSchemaReady(t, ctx, adminConn) {
+		t.Skip("subscription schema is not migrated")
+	}
+
+	fixture := seedSubscriptionFixture(t, ctx, adminConn)
+	defer cleanupSubscriptionFixture(t, ctx, adminConn, fixture.OrgID)
+
+	appDB, err := db.Open(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app database unavailable: %v", err)
+	}
+	defer appDB.Close()
+
+	service := NewService(appDB, config.SubscriptionConfig{
+		Provider:  "stub",
+		GraceDays: 7,
+	})
+	service.now = func() time.Time {
+		return time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
+	}
+
+	if _, err := service.ApplyWebhook(ctx, fixture.webhook("evt-dunning-success-1", "subscription.payment_succeeded")); err != nil {
+		t.Fatalf("apply active webhook: %v", err)
+	}
+	if _, err := service.ApplyWebhook(ctx, fixture.webhook("evt-dunning-failure-1", "subscription.payment_failed")); err != nil {
+		t.Fatalf("apply past-due webhook: %v", err)
+	}
+
+	status, err := service.OwnerAccess(ctx, fixture.OrgID)
+	if err != nil {
+		t.Fatalf("owner access: %v", err)
+	}
+	if !status.OwnerCockpitReadOnly {
+		t.Fatalf("owner cockpit read-only = false, want true after grace")
+	}
+
+	guarded := service.OwnerCockpitWriteGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	ownerContext := auth.ContextWithPrincipal(context.Background(), auth.Principal{
+		UserID: fixture.UserID,
+		OrgID:  fixture.OrgID,
+		Role:   auth.RoleOwner,
+	})
+
+	writeRec := httptest.NewRecorder()
+	writeReq := httptest.NewRequest(http.MethodPost, "/v1/alerts/test/review", nil).WithContext(ownerContext)
+	guarded.ServeHTTP(writeRec, writeReq)
+	if writeRec.Code != http.StatusPaymentRequired {
+		t.Fatalf("blocked write status = %d, want %d", writeRec.Code, http.StatusPaymentRequired)
+	}
+	if got := writeRec.Header().Get("X-Novotron-Owner-Cockpit"); got != "read-only" {
+		t.Fatalf("read-only header = %q, want read-only", got)
+	}
+
+	readRec := httptest.NewRecorder()
+	readReq := httptest.NewRequest(http.MethodGet, "/v1/alerts", nil).WithContext(ownerContext)
+	guarded.ServeHTTP(readRec, readReq)
+	if readRec.Code != http.StatusNoContent {
+		t.Fatalf("read status = %d, want %d", readRec.Code, http.StatusNoContent)
+	}
+
+	if _, err := service.ApplyWebhook(ctx, fixture.webhook("evt-dunning-success-2", "subscription.payment_succeeded")); err != nil {
+		t.Fatalf("apply recovery webhook: %v", err)
+	}
+
+	restored, err := service.OwnerAccess(ctx, fixture.OrgID)
+	if err != nil {
+		t.Fatalf("owner access after recovery: %v", err)
+	}
+	if restored.OwnerCockpitReadOnly {
+		t.Fatalf("owner cockpit read-only = true, want false after payment")
+	}
+
+	restoredRec := httptest.NewRecorder()
+	restoredReq := httptest.NewRequest(http.MethodPost, "/v1/alerts/test/review", nil).WithContext(ownerContext)
+	guarded.ServeHTTP(restoredRec, restoredReq)
+	if restoredRec.Code != http.StatusNoContent {
+		t.Fatalf("restored write status = %d, want %d", restoredRec.Code, http.StatusNoContent)
 	}
 }
 

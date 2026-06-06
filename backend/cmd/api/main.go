@@ -181,6 +181,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Group(func(r chi.Router) {
 				r.Use(auth.AuthMiddleware(tokenService))
 				r.Use(auth.RequireOwner)
+				r.Use(ownerSubscriptionGuard(subscriptionService))
 				r.Post("/pair-code", authService.HandleCreateDevicePairCode)
 				r.Post("/{id}/revoke", authService.HandleRevokeDevice)
 			})
@@ -189,6 +190,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 			r.Group(func(r chi.Router) {
 				r.Use(auth.AuthMiddleware(tokenService))
 				r.Use(auth.RequireOwner)
+				r.Use(ownerSubscriptionGuard(subscriptionService))
 				r.Post("/", authService.HandleCreateStaff)
 				r.Get("/{id}", authService.HandleGetStaff)
 				r.Post("/{id}/deactivate", authService.HandleDeactivateStaff)
@@ -216,6 +218,10 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
 			r.Use(auth.RequireOwner)
+			r.Use(ownerSubscriptionGuard(subscriptionService))
+			if subscriptionService != nil {
+				r.Get("/v1/subscription/status", subscriptionService.HandleGetStatus)
+			}
 			r.Get("/v1/alerts", alertQueryService.HandleListAlerts)
 			r.Get("/v1/alerts/{id}", alertQueryService.HandleGetAlert)
 			r.Post("/v1/alerts/{id}/review", alertQueryService.HandleReviewAlert)
@@ -244,6 +250,7 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 		router.Group(func(r chi.Router) {
 			r.Use(auth.AuthMiddleware(tokenService))
 			r.Use(auth.RequireOwner)
+			r.Use(ownerSubscriptionGuard(subscriptionService))
 			r.Get("/v1/ingredients", catalogService.HandleListIngredients)
 			r.Post("/v1/ingredients", catalogService.HandleCreateIngredient)
 			r.Get("/v1/ingredients/{id}", catalogService.HandleGetIngredient)
@@ -265,6 +272,16 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 	}
 
 	return router
+}
+
+func ownerSubscriptionGuard(subscriptionService *subscriptions.Service) func(http.Handler) http.Handler {
+	if subscriptionService == nil {
+		return func(next http.Handler) http.Handler {
+			return next
+		}
+	}
+
+	return subscriptionService.OwnerCockpitWriteGuard
 }
 
 func (r serviceReadiness) Check(ctx context.Context) error {
