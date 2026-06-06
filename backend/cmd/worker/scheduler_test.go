@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"novotron/backend/internal/dpdp"
 )
 
 const (
@@ -25,6 +27,7 @@ func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
 	workerPool := openWorkerPool(t, ctx)
 	defer workerPool.Close()
 	requireSchedulerMigration(t, ctx, adminPool)
+	requireDPDPMigration(t, ctx, adminPool)
 
 	reference := time.Date(2035, 6, 15, 12, 0, 0, 0, time.UTC)
 	previousDay := time.Date(2035, 6, 14, 0, 0, 0, 0, time.UTC)
@@ -67,6 +70,7 @@ func TestSchedulerEnqueuesOnceAcrossWorkers(t *testing.T) {
 	assertScheduledOnce(t, ctx, adminPool, "stock.review_variance.daily", "outlet:"+schedulerTestOutlet, previousDay, "stock.review_variance")
 	assertScheduledOnce(t, ctx, adminPool, "digest.snapshot_daily.daily", "outlet:"+schedulerTestOutlet, previousDay, "digest.snapshot_daily")
 	assertScheduledOnce(t, ctx, adminPool, "sync_health.check.quarter_hour", "outlet:"+schedulerTestOutlet, quarterHour, syncHealthCheckJobKind)
+	assertScheduledOnce(t, ctx, adminPool, "dpdp.retention_anonymize.daily", "org:"+schedulerTestOrg, previousDay, dpdp.RetentionJobKind)
 }
 
 func TestSchedulerEnqueuesBackupMaintenance(t *testing.T) {
@@ -79,6 +83,7 @@ func TestSchedulerEnqueuesBackupMaintenance(t *testing.T) {
 	defer workerPool.Close()
 	requireSchedulerMigration(t, ctx, adminPool)
 	requireBackupMigration(t, ctx, adminPool)
+	requireDPDPMigration(t, ctx, adminPool)
 
 	reference := time.Date(2035, 6, 15, 12, 0, 0, 0, time.UTC)
 	previousDay := time.Date(2035, 6, 14, 0, 0, 0, 0, time.UTC)
@@ -123,6 +128,21 @@ func requireBackupMigration(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	}
 	if !migrated {
 		t.Skip("backup restore migration is not migrated")
+	}
+}
+
+func requireDPDPMigration(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+
+	var migrated bool
+	if err := pool.QueryRow(ctx, `
+		SELECT to_regprocedure('public.enqueue_due_dpdp_jobs(timestamptz)') IS NOT NULL
+		  AND to_regprocedure('public.enqueue_due_dpdp_jobs_for_org(timestamptz, uuid)') IS NOT NULL
+	`).Scan(&migrated); err != nil {
+		t.Fatalf("check DPDP migration state: %v", err)
+	}
+	if !migrated {
+		t.Skip("DPDP controls migration is not migrated")
 	}
 }
 

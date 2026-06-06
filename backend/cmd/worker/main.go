@@ -26,6 +26,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/dpdp"
 	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/notifications"
@@ -229,6 +230,21 @@ func registerBackupService(registry Registry, service *backup.Service) Registry 
 	return registry
 }
 
+func registerDPDPService(registry Registry, service *dpdp.Service) Registry {
+	if registry == nil {
+		registry = Registry{}
+	}
+	if service == nil {
+		return registry
+	}
+
+	registry[dpdp.RetentionJobKind] = func(ctx context.Context, job Job) error {
+		return service.HandleRetentionJob(ctx, job.Payload)
+	}
+
+	return registry
+}
+
 func (r Registry) Handle(ctx context.Context, job Job) error {
 	handler, ok := r[job.Kind]
 	if !ok {
@@ -304,6 +320,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	notificationService := newNotificationService(appDB, cfg)
 	gstService := gst.NewService(appDB, cfg.GST)
 	backupService := backup.NewService(appDB, cfg.Backup, notificationService)
+	dpdpService := dpdp.NewService(appDB, cfg.DPDP.PIIRetentionDays)
 	registry := defaultRegistry(billing.NewProjectorWithPaidBillHook(appDB, gstService.EnqueueForPaidBill))
 	registerBaselineComputer(registry, rules.NewBaselineComputer(appDB))
 	registerAlertGenerator(registry, alerts.NewGeneratorWithNotifications(appDB, rules.NewEngine(appDB), narrator, notificationService))
@@ -315,6 +332,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	registerGSTIRN(registry, gstService)
 	registerSyncHealthMonitor(registry, synchealth.NewMonitor(appDB, cfg.SyncHealth, notificationService))
 	registerBackupService(registry, backupService)
+	registerDPDPService(registry, dpdpService)
 	registerSchedulerMaintenance(registry, appDB)
 
 	worker := newWorker(pool, registry, logger)

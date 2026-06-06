@@ -21,6 +21,10 @@ Recommended Linux baseline:
 
 Backups must still go off-server. Disk encryption protects data at rest on the VPS; it does not replace WAL-G, MinIO replication, or restore testing.
 
+## DPDP Controls
+
+Staff privacy workflows are documented in [DPDP Controls](../docs/DPDP_CONTROLS.md). Run migrations before production use so staff PII export, owner-requested erasure, and retention anonymization are available.
+
 ## Reserved Ports
 
 Do not bind Novotron services to local ports `8080` or `8081`. The API default is `8090`; production traffic should enter through Caddy on `80` and `443`.

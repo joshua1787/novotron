@@ -93,12 +93,18 @@ func (s *Scheduler) EnqueueDue(ctx context.Context, reference time.Time) (int, e
 		UNION ALL
 		SELECT job_key, scope_key, window_start, job_kind, job_id
 		FROM enqueue_due_backup_jobs($1)
+		UNION ALL
+		SELECT job_key, scope_key, window_start, job_kind, job_id
+		FROM enqueue_due_dpdp_jobs($1)
 	`
 	args := []any{reference.UTC()}
 	if strings.TrimSpace(s.orgID) != "" {
 		query = `
 			SELECT job_key, scope_key, window_start, job_kind, job_id
 			FROM enqueue_due_scheduled_jobs_for_org($1, $2::uuid)
+			UNION ALL
+			SELECT job_key, scope_key, window_start, job_kind, job_id
+			FROM enqueue_due_dpdp_jobs_for_org($1, $2::uuid)
 		`
 		args = append(args, strings.TrimSpace(s.orgID))
 	}

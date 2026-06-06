@@ -25,6 +25,7 @@ import (
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/db"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/dpdp"
 	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/observability"
@@ -86,6 +87,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	authService := auth.NewService(database, tokenService)
 	syncService := syncsvc.NewService(database)
 	subscriptionService := subscriptions.NewService(database, cfg.Subscription)
+	dpdpService := dpdp.NewService(database, cfg.DPDP.PIIRetentionDays)
 	s3Config := storage.S3Config{
 		Endpoint:  cfg.MinIO.Endpoint,
 		Bucket:    cfg.MinIO.Bucket,
@@ -120,7 +122,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter, subscriptionService, errorCapture),
+		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter, subscriptionService, dpdpService, errorCapture),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -151,7 +153,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter, subscriptionService *subscriptions.Service, errorCapture observability.Capturer) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter, subscriptionService *subscriptions.Service, dpdpService *dpdp.Service, errorCapture observability.Capturer) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
@@ -205,6 +207,10 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 				r.Post("/{id}/deactivate", authService.HandleDeactivateStaff)
 				r.Post("/{id}/reactivate", authService.HandleReactivateStaff)
 				r.Post("/{id}/transfer", authService.HandleTransferStaff)
+				if dpdpService != nil {
+					r.Get("/{id}/dpdp-export", dpdpService.HandleExportStaffPII)
+					r.Post("/{id}/erase-pii", dpdpService.HandleEraseStaffPII)
+				}
 			})
 			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
 		})

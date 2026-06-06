@@ -16,6 +16,7 @@ import (
 	"novotron/backend/internal/backup"
 	"novotron/backend/internal/config"
 	"novotron/backend/internal/digest"
+	"novotron/backend/internal/dpdp"
 	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
 	"novotron/backend/internal/notifications"
@@ -119,6 +120,14 @@ func TestDefaultRegistryCanRegisterBackupService(t *testing.T) {
 		if _, ok := registry[kind]; !ok {
 			t.Fatalf("registry missing %q handler", kind)
 		}
+	}
+}
+
+func TestDefaultRegistryCanRegisterDPDPService(t *testing.T) {
+	registry := registerDPDPService(defaultRegistry(), dpdp.NewService(nil, 365))
+
+	if _, ok := registry[dpdp.RetentionJobKind]; !ok {
+		t.Fatalf("registry missing %q handler", dpdp.RetentionJobKind)
 	}
 }
 
