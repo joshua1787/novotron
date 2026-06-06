@@ -7,6 +7,7 @@ GO_MOD_CACHE_DIR := $(CURDIR)/.cache/gomod
 GOLANGCI_LINT_CACHE_DIR := $(CURDIR)/.cache/golangci-lint
 ENV_FILE ?= deploy/.env.example
 COMPOSE_FILE := deploy/docker-compose.dev.yml
+OBSERVABILITY_COMPOSE_FILE := deploy/docker-compose.observability.yml
 GOOSE_DIR := backend/migrations
 SQLC_CONFIG := backend/sqlc/sqlc.yaml
 MOBILE_DIR := mobile
@@ -63,6 +64,10 @@ WHATSAPP_WINDOW_CAP ?= $(shell sed -n 's/^WHATSAPP_WINDOW_CAP=//p' $(ENV_FILE))
 export WHATSAPP_WINDOW_CAP
 WHATSAPP_WINDOW_SECONDS ?= $(shell sed -n 's/^WHATSAPP_WINDOW_SECONDS=//p' $(ENV_FILE))
 export WHATSAPP_WINDOW_SECONDS
+GLITCHTIP_DSN ?= $(shell sed -n 's/^GLITCHTIP_DSN=//p' $(ENV_FILE))
+export GLITCHTIP_DSN
+OBSERVABILITY_RELEASE ?= $(shell sed -n 's/^OBSERVABILITY_RELEASE=//p' $(ENV_FILE))
+export OBSERVABILITY_RELEASE
 
 GOOSE_MODULE := github.com/pressly/goose/v3
 GOOSE_CMD := github.com/pressly/goose/v3/cmd/goose
@@ -81,13 +86,19 @@ GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
 
 down:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) down
+
+observability:
+	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 180 loki promtail grafana glitchtip-db glitchtip-redis glitchtip glitchtip-worker
+
+observability-down:
+	docker compose -f $(COMPOSE_FILE) -f $(OBSERVABILITY_COMPOSE_FILE) --env-file $(ENV_FILE) down
 
 migrate:
 	@if ls "$(GOOSE_DIR)"/*.sql >/dev/null 2>&1; then \

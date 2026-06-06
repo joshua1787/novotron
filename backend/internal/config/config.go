@@ -36,23 +36,25 @@ const (
 	defaultBackupMaxAgeHours     = 24
 	defaultBackupDryRun          = "true"
 	defaultDPPDRetentionDays     = 365
+	defaultObservabilityRelease  = "local"
 )
 
 // Config is the typed runtime configuration shared by backend processes.
 type Config struct {
-	Environment  string
-	HTTP         HTTPConfig
-	Database     DatabaseConfig
-	MinIO        MinIOConfig
-	Auth         AuthConfig
-	AI           AIConfig
-	Notify       NotifyConfig
-	GST          GSTConfig
-	Subscription SubscriptionConfig
-	SyncHealth   SyncHealthConfig
-	Backup       BackupConfig
-	DPDP         DPDPConfig
-	Log          LogConfig
+	Environment   string
+	HTTP          HTTPConfig
+	Database      DatabaseConfig
+	MinIO         MinIOConfig
+	Auth          AuthConfig
+	AI            AIConfig
+	Notify        NotifyConfig
+	GST           GSTConfig
+	Subscription  SubscriptionConfig
+	SyncHealth    SyncHealthConfig
+	Backup        BackupConfig
+	DPDP          DPDPConfig
+	Observability ObservabilityConfig
+	Log           LogConfig
 }
 
 // HTTPConfig contains HTTP listener settings.
@@ -142,6 +144,12 @@ type DPDPConfig struct {
 	PIIRetentionDays int
 }
 
+// ObservabilityConfig contains error capture and dashboard integration settings.
+type ObservabilityConfig struct {
+	GlitchTipDSN string
+	Release      string
+}
+
 // LogConfig contains structured logging settings.
 type LogConfig struct {
 	Level string
@@ -221,6 +229,10 @@ func load(lookup lookupFunc) (Config, error) {
 		},
 		DPDP: DPDPConfig{
 			PIIRetentionDays: optionalInt(lookup, "DPDP_PII_RETENTION_DAYS", defaultDPPDRetentionDays),
+		},
+		Observability: ObservabilityConfig{
+			GlitchTipDSN: optionalString(lookup, "GLITCHTIP_DSN", ""),
+			Release:      optionalString(lookup, "OBSERVABILITY_RELEASE", defaultObservabilityRelease),
 		},
 		Log: LogConfig{
 			Level: optionalString(lookup, "LOG_LEVEL", defaultLogLevel),
@@ -352,6 +364,9 @@ func validate(cfg Config) error {
 	}
 	if cfg.DPDP.PIIRetentionDays <= 0 {
 		return fmt.Errorf("config validation failed: DPDP_PII_RETENTION_DAYS must be greater than zero")
+	}
+	if cfg.Observability.Release == "" {
+		return fmt.Errorf("config validation failed: OBSERVABILITY_RELEASE must not be empty")
 	}
 	switch cfg.AI.Provider {
 	case "fake":

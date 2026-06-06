@@ -1,0 +1,131 @@
+services:
+  loki:
+    image: grafana/loki:3.4.2
+    container_name: novotron-loki
+    restart: unless-stopped
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "${LOKI_HTTP_PORT:-3100}:3100"
+    volumes:
+      - loki_data:/loki
+      - ./observability/loki/local-config.yaml:/etc/loki/local-config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3100/ready >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  promtail:
+    image: grafana/promtail:3.4.2
+    container_name: novotron-promtail
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./observability/promtail/config.yml:/etc/promtail/config.yml:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: novotron-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-grafana}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "${GRAFANA_HTTP_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  glitchtip-db:
+    image: postgres:16
+    container_name: novotron-glitchtip-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${GLITCHTIP_POSTGRES_DB:-glitchtip}
+      POSTGRES_USER: ${GLITCHTIP_POSTGRES_USER:-glitchtip}
+      POSTGRES_PASSWORD: ${GLITCHTIP_POSTGRES_PASSWORD:-change-me-glitchtip-db}
+    volumes:
+      - glitchtip_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER:-glitchtip} -d $${POSTGRES_DB:-glitchtip}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  glitchtip-redis:
+    image: redis:7-alpine
+    container_name: novotron-glitchtip-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  glitchtip:
+    image: glitchtip/glitchtip:v5.0.2
+    container_name: novotron-glitchtip
+    restart: unless-stopped
+    command: ./bin/run
+    environment:
+      DATABASE_URL: postgres://${GLITCHTIP_POSTGRES_USER:-glitchtip}:${GLITCHTIP_POSTGRES_PASSWORD:-change-me-glitchtip-db}@glitchtip-db:5432/${GLITCHTIP_POSTGRES_DB:-glitchtip}
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:-replace-with-a-long-random-glitchtip-secret}
+      EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-smtp://mailhog:1025}
+      DEFAULT_FROM_EMAIL: ${GLITCHTIP_DEFAULT_FROM_EMAIL:-glitchtip@novotron.local}
+      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-http://localhost:8094}
+      ENABLE_USER_REGISTRATION: ${GLITCHTIP_ENABLE_USER_REGISTRATION:-true}
+    ports:
+      - "${GLITCHTIP_HTTP_PORT:-8094}:8000"
+    depends_on:
+      glitchtip-db:
+        condition: service_healthy
+      glitchtip-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  glitchtip-worker:
+    image: glitchtip/glitchtip:v5.0.2
+    container_name: novotron-glitchtip-worker
+    restart: unless-stopped
+    command: ./bin/run-celery-with-beat
+    environment:
+      DATABASE_URL: postgres://${GLITCHTIP_POSTGRES_USER:-glitchtip}:${GLITCHTIP_POSTGRES_PASSWORD:-change-me-glitchtip-db}@glitchtip-db:5432/${GLITCHTIP_POSTGRES_DB:-glitchtip}
+      REDIS_URL: redis://glitchtip-redis:6379/0
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY:-replace-with-a-long-random-glitchtip-secret}
+      EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-smtp://mailhog:1025}
+      DEFAULT_FROM_EMAIL: ${GLITCHTIP_DEFAULT_FROM_EMAIL:-glitchtip@novotron.local}
+      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-http://localhost:8094}
+    depends_on:
+      glitchtip-db:
+        condition: service_healthy
+      glitchtip-redis:
+        condition: service_healthy
+
+volumes:
+  loki_data:
+  grafana_data:
+  glitchtip_db_data:

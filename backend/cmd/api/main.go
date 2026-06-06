@@ -27,6 +27,7 @@ import (
 	"novotron/backend/internal/digest"
 	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
+	"novotron/backend/internal/observability"
 	"novotron/backend/internal/purchasing"
 	"novotron/backend/internal/shifts"
 	"novotron/backend/internal/storage"
@@ -100,6 +101,14 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	if err != nil {
 		return err
 	}
+	errorCapture, err := observability.NewClient(observability.Config{
+		DSN:         cfg.Observability.GlitchTipDSN,
+		Environment: cfg.Environment,
+		Release:     cfg.Observability.Release,
+	})
+	if err != nil {
+		return err
+	}
 
 	server := &http.Server{
 		Addr: cfg.HTTP.Addr,
@@ -111,7 +120,7 @@ func run(ctx context.Context, logOutput io.Writer) error {
 					Timeout: readinessTimeout,
 				},
 			},
-		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter, subscriptionService),
+		}, database, authService, syncService, tokenService, taskPresigner, gstReportWriter, subscriptionService, errorCapture),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -142,11 +151,11 @@ func run(ctx context.Context, logOutput io.Writer) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter, subscriptionService *subscriptions.Service) http.Handler {
+func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB, authService *auth.Service, syncService *syncsvc.Service, tokenService *auth.TokenService, taskPresigner storage.PutObjectPresigner, gstReportWriter storage.ObjectWriter, subscriptionService *subscriptions.Service, errorCapture observability.Capturer) http.Handler {
 	router := chi.NewRouter()
 	router.Use(httplog.RequestID)
 	router.Use(httplog.AccessLog(logger))
-	router.Use(middleware.Recoverer)
+	router.Use(observability.RecoveryMiddleware(logger, errorCapture))
 	router.Use(middleware.Timeout(requestTimeout))
 
 	router.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

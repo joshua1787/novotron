@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -97,6 +99,23 @@ func TestLoadValidEnvPopulatesConfig(t *testing.T) {
 	}
 }
 
+func TestLoadObservabilityConfig(t *testing.T) {
+	env := requiredConfigEnv()
+	env["GLITCHTIP_DSN"] = "https://public@example.test/1"
+	env["OBSERVABILITY_RELEASE"] = "git-sha"
+	cfg, err := load(mapLookup(env))
+	if err != nil {
+		t.Fatalf("load observability env: %v", err)
+	}
+
+	if cfg.Observability.GlitchTipDSN != "https://public@example.test/1" {
+		t.Fatalf("Observability.GlitchTipDSN = %q, want DSN", cfg.Observability.GlitchTipDSN)
+	}
+	if cfg.Observability.Release != "git-sha" {
+		t.Fatalf("Observability.Release = %q, want git-sha", cfg.Observability.Release)
+	}
+}
+
 func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	cfg, err := load(mapLookup(map[string]string{
 		"DATABASE_URL":        "postgres://novotron_admin:secret@localhost:5432/novotron?sslmode=disable",
@@ -168,6 +187,12 @@ func TestLoadOptionalEnvUsesDefaults(t *testing.T) {
 	}
 	if cfg.DPDP.PIIRetentionDays != defaultDPPDRetentionDays {
 		t.Fatalf("DPDP.PIIRetentionDays = %d, want %d", cfg.DPDP.PIIRetentionDays, defaultDPPDRetentionDays)
+	}
+	if cfg.Observability.GlitchTipDSN != "" {
+		t.Fatalf("Observability.GlitchTipDSN = %q, want empty", cfg.Observability.GlitchTipDSN)
+	}
+	if cfg.Observability.Release != defaultObservabilityRelease {
+		t.Fatalf("Observability.Release = %q, want %q", cfg.Observability.Release, defaultObservabilityRelease)
 	}
 }
 
@@ -339,6 +364,31 @@ func TestLoadOperationalConfigRejectsInvalidValues(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Fatalf("%s error = %v, want env name", name, err)
 		}
+	}
+}
+
+func TestDeployFilesAvoidReservedLocalPorts(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "deploy")
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, reserved := range []string{"8080", "8081"} {
+			if strings.Contains(string(body), reserved) {
+				t.Fatalf("%s contains reserved local port %s", path, reserved)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk deploy files: %v", err)
 	}
 }
 
