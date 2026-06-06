@@ -110,6 +110,20 @@ Manual status check:
 PROD_ENV_FILE=deploy/prod.env docker compose -f deploy/docker-compose.prod.yml --env-file deploy/prod.env run --rm --no-deps migrate status
 ```
 
+## Demo Seed
+
+For sales demos and full-loop smoke tests, seed a deterministic demo tenant
+after migrations:
+
+```sh
+make seed-demo
+```
+
+The command requires an admin `DATABASE_URL`. It creates the demo organization,
+outlet, owner login, paired device, staff PINs, menu, shifts, realistic bills,
+sync evidence, leakage alerts, a completed manager task, daily digest, and sent
+digest notification. It is idempotent for repeated demo refreshes.
+
 ## Health Checks
 
 After deployment:

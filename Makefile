@@ -111,7 +111,7 @@ GOVULNCHECK := $(BIN_DIR)/govulncheck
 
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down prod-config prod-up prod-down deploy migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down prod-config prod-up prod-down deploy migrate migrate-down migrate-status seed-demo sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -157,6 +157,9 @@ migrate-status:
 	else \
 		echo "goose migrations not present yet; skipping"; \
 	fi
+
+seed-demo:
+	go run ./backend/cmd/seed-demo
 
 sqlc: $(SQLC)
 	@if [ -f "$(SQLC_CONFIG)" ]; then \
