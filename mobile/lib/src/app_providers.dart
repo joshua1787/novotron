@@ -5,6 +5,9 @@ import 'data/local/app_database.dart';
 import 'data/local/database_factory.dart';
 import 'features/auth/secure_token_store.dart';
 import 'features/auth/staff_auth_client.dart';
+import 'features/auth/user_auth_client.dart';
+import 'features/manager/manager_api_client.dart';
+import 'features/owner/owner_api_client.dart';
 import 'features/pos/local_bill_repository.dart';
 import 'features/sync/device_identity.dart';
 import 'features/sync/sync_client.dart';
@@ -31,6 +34,22 @@ final devicePairingClientProvider = Provider<DevicePairingClient>((ref) {
 
 final staffAuthClientProvider = Provider<StaffAuthClient>((ref) {
   return StaffAuthClient(ref.watch(dioProvider));
+});
+
+final userAuthClientProvider = Provider<UserAuthClient>((ref) {
+  return UserAuthClient(ref.watch(dioProvider));
+});
+
+final ownerApiClientProvider = Provider<OwnerApiClient>((ref) {
+  final dio = ref.watch(dioProvider);
+  final tokens = ref.watch(tokenStoreProvider);
+  return OwnerApiClient(dio, tokenProvider: tokens.readUserAccessToken);
+});
+
+final managerApiClientProvider = Provider<ManagerApiClient>((ref) {
+  final dio = ref.watch(dioProvider);
+  final tokens = ref.watch(tokenStoreProvider);
+  return ManagerApiClient(dio, tokenProvider: tokens.readUserAccessToken);
 });
 
 final localBillRepositoryProvider = Provider<LocalBillRepository>((ref) {

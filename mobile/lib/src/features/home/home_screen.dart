@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
+import '../manager/manager_tasks_screen.dart';
+import '../owner/owner_cockpit_screen.dart';
 import '../pos/staff_pos_screen.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -12,12 +14,16 @@ class HomeScreen extends ConsumerWidget {
     final config = ref.watch(appConfigProvider);
 
     return DefaultTabController(
-      length: 1,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Novotron AI'),
           bottom: const TabBar(
-            tabs: [Tab(icon: Icon(Icons.point_of_sale), text: 'Staff POS')],
+            tabs: [
+              Tab(icon: Icon(Icons.point_of_sale), text: 'Staff POS'),
+              Tab(icon: Icon(Icons.insights_outlined), text: 'Owner'),
+              Tab(icon: Icon(Icons.assignment_outlined), text: 'Manager'),
+            ],
           ),
         ),
         body: Column(
@@ -43,7 +49,15 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const Expanded(child: TabBarView(children: [StaffPosScreen()])),
+            const Expanded(
+              child: TabBarView(
+                children: [
+                  StaffPosScreen(),
+                  OwnerCockpitScreen(),
+                  ManagerTasksScreen(),
+                ],
+              ),
+            ),
           ],
         ),
       ),

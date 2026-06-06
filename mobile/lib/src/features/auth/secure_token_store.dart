@@ -5,6 +5,8 @@ abstract interface class TokenStore {
   Future<String?> readDeviceToken();
   Future<String?> readStaffId();
   Future<String?> readStaffSessionToken();
+  Future<String?> readUserAccessToken();
+  Future<String?> readUserRefreshToken();
 
   Future<void> saveDeviceSession({
     required String deviceId,
@@ -16,6 +18,12 @@ abstract interface class TokenStore {
     required String staffSessionToken,
   });
 
+  Future<void> saveUserSession({
+    required String accessToken,
+    required String refreshToken,
+  });
+
+  Future<void> clearUserSession();
   Future<void> clearStaffSession();
   Future<void> clearAll();
 }
@@ -28,6 +36,8 @@ class SecureTokenStore implements TokenStore {
   static const _deviceTokenKey = 'novotron.device_token';
   static const _staffIdKey = 'novotron.staff_id';
   static const _staffSessionTokenKey = 'novotron.staff_session_token';
+  static const _userAccessTokenKey = 'novotron.user_access_token';
+  static const _userRefreshTokenKey = 'novotron.user_refresh_token';
 
   final FlutterSecureStorage _storage;
 
@@ -43,6 +53,16 @@ class SecureTokenStore implements TokenStore {
   @override
   Future<String?> readStaffSessionToken() {
     return _storage.read(key: _staffSessionTokenKey);
+  }
+
+  @override
+  Future<String?> readUserAccessToken() {
+    return _storage.read(key: _userAccessTokenKey);
+  }
+
+  @override
+  Future<String?> readUserRefreshToken() {
+    return _storage.read(key: _userRefreshTokenKey);
   }
 
   @override
@@ -64,6 +84,21 @@ class SecureTokenStore implements TokenStore {
   }
 
   @override
+  Future<void> saveUserSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    await _storage.write(key: _userAccessTokenKey, value: accessToken);
+    await _storage.write(key: _userRefreshTokenKey, value: refreshToken);
+  }
+
+  @override
+  Future<void> clearUserSession() async {
+    await _storage.delete(key: _userAccessTokenKey);
+    await _storage.delete(key: _userRefreshTokenKey);
+  }
+
+  @override
   Future<void> clearStaffSession() async {
     await _storage.delete(key: _staffIdKey);
     await _storage.delete(key: _staffSessionTokenKey);
@@ -74,6 +109,7 @@ class SecureTokenStore implements TokenStore {
     await _storage.delete(key: _deviceIdKey);
     await _storage.delete(key: _deviceTokenKey);
     await clearStaffSession();
+    await clearUserSession();
   }
 }
 
@@ -95,6 +131,12 @@ class MemoryTokenStore implements TokenStore {
   }
 
   @override
+  Future<String?> readUserAccessToken() async => _values['user_access_token'];
+
+  @override
+  Future<String?> readUserRefreshToken() async => _values['user_refresh_token'];
+
+  @override
   Future<void> saveDeviceSession({
     required String deviceId,
     required String deviceToken,
@@ -110,6 +152,21 @@ class MemoryTokenStore implements TokenStore {
   }) async {
     _values['staff_id'] = staffId;
     _values['staff_session_token'] = staffSessionToken;
+  }
+
+  @override
+  Future<void> saveUserSession({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
+    _values['user_access_token'] = accessToken;
+    _values['user_refresh_token'] = refreshToken;
+  }
+
+  @override
+  Future<void> clearUserSession() async {
+    _values.remove('user_access_token');
+    _values.remove('user_refresh_token');
   }
 
   @override
