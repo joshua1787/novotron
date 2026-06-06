@@ -1,0 +1,38 @@
+title = "Novotron AI gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Committed documentation and sample environment placeholders"
+regexes = [
+  '''change-me-[A-Za-z0-9_.-]+''',
+  '''replace-with-[A-Za-z0-9_.-]+''',
+  '''novotron-dev-[A-Za-z0-9_.-]*''',
+  '''owner@novotron\.local''',
+  '''alerts@novotron\.local''',
+  '''glitchtip@novotron\.local''',
+  '''s3://replace-with-[A-Za-z0-9_.\-/]+''',
+]
+paths = [
+  '''deploy/\.env\.example''',
+  '''deploy/.*README\.md''',
+  '''docs/.*\.md''',
+  '''NOVOTRON_AI_CODEX_MILESTONES\.md''',
+  '''PROGRESS\.md''',
+]
+
+[[allowlists]]
+description = "Legacy reference fixture data kept as non-production behavioral examples"
+paths = [
+  '''reference/legacy-node/.*''',
+]
+
+[[allowlists]]
+description = "Sanitized invoice object-key fixture in purchasing tests"
+regexes = [
+  '''(?i)invoice[-_/A-Za-z0-9.]*\.png''',
+]
+paths = [
+  '''backend/internal/purchasing/service_test\.go''',
+]

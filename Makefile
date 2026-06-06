@@ -96,9 +96,14 @@ GOLANGCI_LINT_CMD := github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 GOLANGCI_LINT_VERSION := $(shell go list -m -f '{{.Version}}' $(GOLANGCI_LINT_MODULE))
 GOLANGCI_LINT := $(BIN_DIR)/golangci-lint
 
+GITLEAKS_MODULE := github.com/zricethezav/gitleaks/v8
+GITLEAKS_CMD := github.com/zricethezav/gitleaks/v8
+GITLEAKS_VERSION := $(shell go list -m -f '{{.Version}}' $(GITLEAKS_MODULE))
+GITLEAKS := $(BIN_DIR)/gitleaks
+
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -185,6 +190,9 @@ test:
 lint: $(GOLANGCI_LINT)
 	"$(GOLANGCI_LINT)" run ./...
 
+gitleaks: $(GITLEAKS)
+	"$(GITLEAKS)" detect --source . --no-banner --redact --config .gitleaks.toml
+
 fmt:
 	gofmt -w $(GO_FILES)
 
@@ -223,9 +231,9 @@ dart-test: flutter-get
 
 mobile-ci: flutter-analyze flutter-test dart-test
 
-ci: fmt-check lint sqlc-verify test mobile-ci
+ci: gitleaks fmt-check lint sqlc-verify test mobile-ci
 
-tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT)
+tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT) $(GITLEAKS)
 
 $(BIN_DIR):
 	mkdir -p "$(BIN_DIR)"
@@ -238,3 +246,6 @@ $(SQLC): | $(BIN_DIR)
 
 $(GOLANGCI_LINT): | $(BIN_DIR)
 	GOBIN="$(BIN_ABS)" go install $(GOLANGCI_LINT_CMD)@$(GOLANGCI_LINT_VERSION)
+
+$(GITLEAKS): | $(BIN_DIR)
+	GOBIN="$(BIN_ABS)" go install $(GITLEAKS_CMD)@$(GITLEAKS_VERSION)
