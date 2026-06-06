@@ -101,9 +101,14 @@ GITLEAKS_CMD := github.com/zricethezav/gitleaks/v8
 GITLEAKS_VERSION := $(shell go list -m -f '{{.Version}}' $(GITLEAKS_MODULE))
 GITLEAKS := $(BIN_DIR)/gitleaks
 
+GOVULNCHECK_MODULE := golang.org/x/vuln
+GOVULNCHECK_CMD := golang.org/x/vuln/cmd/govulncheck
+GOVULNCHECK_VERSION := $(shell go list -m -f '{{.Version}}' $(GOVULNCHECK_MODULE))
+GOVULNCHECK := $(BIN_DIR)/govulncheck
+
 GO_FILES := $(shell find . -name '*.go' -not -path './bin/*' -not -path './.cache/*')
 
-.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
+.PHONY: up down observability observability-down migrate migrate-down migrate-status sqlc sqlc-verify run-api run-worker backup restore-test test lint gitleaks govulncheck fmt fmt-check tidy flutter-get flutter-analyze flutter-test dart-test mobile-ci ci tools
 
 up:
 	docker compose -f $(COMPOSE_FILE) --env-file $(ENV_FILE) up -d --wait --wait-timeout 60
@@ -193,6 +198,9 @@ lint: $(GOLANGCI_LINT)
 gitleaks: $(GITLEAKS)
 	"$(GITLEAKS)" detect --source . --no-banner --redact --config .gitleaks.toml
 
+govulncheck: $(GOVULNCHECK)
+	"$(GOVULNCHECK)" ./...
+
 fmt:
 	gofmt -w $(GO_FILES)
 
@@ -231,9 +239,9 @@ dart-test: flutter-get
 
 mobile-ci: flutter-analyze flutter-test dart-test
 
-ci: gitleaks fmt-check lint sqlc-verify test mobile-ci
+ci: gitleaks govulncheck fmt-check lint sqlc-verify test mobile-ci
 
-tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT) $(GITLEAKS)
+tools: $(GOOSE) $(SQLC) $(GOLANGCI_LINT) $(GITLEAKS) $(GOVULNCHECK)
 
 $(BIN_DIR):
 	mkdir -p "$(BIN_DIR)"
@@ -249,3 +257,6 @@ $(GOLANGCI_LINT): | $(BIN_DIR)
 
 $(GITLEAKS): | $(BIN_DIR)
 	GOBIN="$(BIN_ABS)" go install $(GITLEAKS_CMD)@$(GITLEAKS_VERSION)
+
+$(GOVULNCHECK): | $(BIN_DIR)
+	GOBIN="$(BIN_ABS)" go install $(GOVULNCHECK_CMD)@$(GOVULNCHECK_VERSION)

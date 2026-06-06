@@ -28,6 +28,7 @@ import (
 	"novotron/backend/internal/dpdp"
 	"novotron/backend/internal/gst"
 	httplog "novotron/backend/internal/httpx/log"
+	httpratelimit "novotron/backend/internal/httpx/ratelimit"
 	"novotron/backend/internal/observability"
 	"novotron/backend/internal/purchasing"
 	"novotron/backend/internal/shifts"
@@ -41,6 +42,11 @@ const (
 	readinessTimeout = 3 * time.Second
 	requestTimeout   = 30 * time.Second
 	shutdownTimeout  = 10 * time.Second
+
+	authRateLimitRequests = 30
+	authRateLimitWindow   = time.Minute
+	syncRateLimitRequests = 120
+	syncRateLimitWindow   = time.Minute
 )
 
 type readinessChecker interface {
@@ -160,6 +166,9 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 	router.Use(observability.RecoveryMiddleware(logger, errorCapture))
 	router.Use(middleware.Timeout(requestTimeout))
 
+	authLimiter := httpratelimit.New(authRateLimitRequests, authRateLimitWindow)
+	syncLimiter := httpratelimit.New(syncRateLimitRequests, syncRateLimitWindow)
+
 	router.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -183,12 +192,13 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 	}
 	if authService != nil {
 		router.Route("/v1/auth", func(r chi.Router) {
+			r.Use(authLimiter.Middleware)
 			r.Post("/login", authService.HandleLogin)
 			r.Post("/refresh", authService.HandleRefresh)
 			r.Post("/logout", authService.HandleLogout)
 		})
 		router.Route("/v1/devices", func(r chi.Router) {
-			r.Post("/pair", authService.HandlePairDevice)
+			r.With(authLimiter.Middleware).Post("/pair", authService.HandlePairDevice)
 			r.Group(func(r chi.Router) {
 				r.Use(auth.AuthMiddleware(tokenService))
 				r.Use(auth.RequireOwner)
@@ -212,19 +222,23 @@ func newRouter(logger *slog.Logger, readiness readinessChecker, database *db.DB,
 					r.Post("/{id}/erase-pii", dpdpService.HandleEraseStaffPII)
 				}
 			})
-			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
+			r.With(authLimiter.Middleware, auth.DeviceAuthMiddleware(database, tokenService)).Post("/clock-in", authService.HandleStaffClockIn)
 		})
 	}
 	if syncService != nil {
 		router.Route("/v1/sync", func(r chi.Router) {
-			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Post("/push", syncService.HandlePush)
-			r.With(auth.DeviceAuthMiddleware(database, tokenService)).Get("/pull", syncService.HandlePull)
+			r.With(syncLimiter.Middleware, auth.DeviceAuthMiddleware(database, tokenService)).Post("/push", syncService.HandlePush)
+			r.With(syncLimiter.Middleware, auth.DeviceAuthMiddleware(database, tokenService)).Get("/pull", syncService.HandlePull)
 		})
 	}
 	if database != nil && tokenService != nil {
 		billQueryService := billing.NewQueryService(database)
-		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills", billQueryService.HandleListBills)
-		router.With(auth.AuthMiddleware(tokenService)).Get("/v1/bills/{id}", billQueryService.HandleGetBill)
+		router.Group(func(r chi.Router) {
+			r.Use(auth.AuthMiddleware(tokenService))
+			r.Use(auth.RequireManager)
+			r.Get("/v1/bills", billQueryService.HandleListBills)
+			r.Get("/v1/bills/{id}", billQueryService.HandleGetBill)
+		})
 
 		alertQueryService := alerts.NewQueryService(database)
 		digestService := digest.NewService(database)

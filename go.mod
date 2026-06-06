@@ -1,6 +1,6 @@
 module novotron
 
-go 1.26.0
+go 1.26.4
 
 require (
 	github.com/go-chi/chi/v5 v5.3.0
@@ -11,6 +11,7 @@ require (
 	github.com/sqlc-dev/sqlc v1.31.1
 	github.com/zricethezav/gitleaks/v8 v8.30.1
 	golang.org/x/crypto v0.50.0
+	golang.org/x/vuln v1.3.0
 )
 
 require (
@@ -307,6 +308,7 @@ require (
 	golang.org/x/net v0.53.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
 	golang.org/x/sys v0.43.0 // indirect
+	golang.org/x/telemetry v0.0.0-20260421165255-392afab6f40e // indirect
 	golang.org/x/text v0.36.0 // indirect
 	golang.org/x/tools v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260120221211-b8f7ae30c516 // indirect

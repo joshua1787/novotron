@@ -80,3 +80,4 @@ M24.1 ✅ Automated backups, WAL-G/offsite config, and stale-backup alerting (20
 M24.2 ✅ Restore-test script, weekly scheduler job, and backup run evidence (2026-06-06)
 M25.1 ✅ Secrets & encryption (2026-06-06)
 M25.2 ✅ DPDP controls (2026-06-06)
+M25.3 ✅ Security review pass (2026-06-06)
