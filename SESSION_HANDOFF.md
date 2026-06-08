@@ -73,10 +73,22 @@ points at `http://localhost:8092`).
 
 ## Next step (resume here)
 
-Task 5 of `CODEX_NEXT_TODO.md`: the pilot go/no-go decision is captured in
-`docs/PILOT_GO_DECISION.md`. The recommendation is **proceed with a mobile
-pilot as-is** — backend launch gates and mobile CI are green. The remaining
-owner decision is pilot-first vs. building a desktop/web surface.
+Tasks 1–5 are DONE. Continue at **Phase 2 of `CODEX_NEXT_TODO.md`** (Tasks 6–9:
+pilot setup & provisioning). Summary:
+
+- The app runs end-to-end with **zero paid keys** — every external integration
+  has a fake/stub/local fallback. Going "live" = **provisioning real
+  credentials**, not missing code. The only AI key is `ANTHROPIC_API_KEY` for
+  alert narration (alerts work without it, just template wording).
+- **Minimum for a real pilot:** real `JWT_SECRET`, real DB password, a reachable
+  server (domain+TLS or same Wi-Fi). Add Anthropic + SMTP/ntfy to polish. GST,
+  Razorpay, WhatsApp stay stubbed until the pilot proves trust.
+- Task 6 build `deploy/.env` (never commit it) → Task 7 `make prod-up` +
+  monitoring → **Task 8 on-device dry run** (one real bill on a physical phone
+  vs prod — the only untested path) → Task 9 onboard one pilot outlet.
+
+The pilot go decision is in `docs/PILOT_GO_DECISION.md`: **proceed with a mobile
+pilot as-is**; do NOT build desktop/web without owner sign-off.
 
 ---
 
