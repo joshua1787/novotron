@@ -293,8 +293,32 @@ func cleanupBackupAlertFixture(t *testing.T, ctx context.Context, pool *pgxpool.
 	`, backupTestOrg); err != nil && !isUndefinedTable(err) {
 		t.Fatalf("delete backup notification deliveries: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `
+		DELETE FROM job_dead_letters
+		WHERE org_id = $1
+		   OR job_id IN (SELECT id FROM jobs WHERE org_id = $1)
+	`, backupTestOrg); err != nil && !isUndefinedTable(err) {
+		t.Fatalf("delete backup job dead letters: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		DELETE FROM outbox_dispatches
+		WHERE org_id = $1
+		   OR job_id IN (SELECT id FROM jobs WHERE org_id = $1)
+		   OR outbox_id IN (SELECT id FROM outbox WHERE org_id = $1)
+	`, backupTestOrg); err != nil && !isUndefinedTable(err) {
+		t.Fatalf("delete backup outbox dispatches: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM outbox WHERE org_id = $1`, backupTestOrg); err != nil && !isUndefinedTable(err) {
+		t.Fatalf("delete backup outbox rows: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM scheduled_job_runs WHERE org_id = $1`, backupTestOrg); err != nil {
+		t.Fatalf("delete backup scheduled job runs: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE org_id = $1`, backupTestOrg); err != nil {
 		t.Fatalf("delete backup jobs: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM daily_digests WHERE org_id = $1`, backupTestOrg); err != nil && !isUndefinedTable(err) {
+		t.Fatalf("delete backup daily digests: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM alerts WHERE org_id = $1`, backupTestOrg); err != nil {
 		t.Fatalf("delete backup alerts: %v", err)

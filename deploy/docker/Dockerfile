@@ -18,7 +18,8 @@ FROM alpine:3.22
 
 RUN addgroup -S novotron \
     && adduser -S -G novotron novotron \
-    && apk add --no-cache ca-certificates curl postgresql16-client
+    && apk add --no-cache ca-certificates curl minio-client postgresql16-client \
+    && if ! command -v mc >/dev/null 2>&1 && command -v mcli >/dev/null 2>&1; then ln -s "$(command -v mcli)" /usr/local/bin/mc; fi
 
 WORKDIR /app
 COPY --from=build /out/novotron /usr/local/bin/novotron

@@ -47,15 +47,20 @@ and restore-test run ID with the pilot release notes.
 | Observability and sync health | `/healthz` and `/readyz` are monitored, Grafana/GlitchTip/Uptime Kuma are configured, and silent devices create owner-visible sync-health alerts and notifications. | `go test -count=1 ./backend/cmd/api ./backend/internal/synchealth`; `deploy/uptime-kuma/monitors.json`; `deploy/README.md`. | [Daily Tracking](../NOVOTRON_AI_PILOT_VALIDATION_SCORECARD.md#daily-tracking): digest and sync status must be visible every pilot day. | Green only with health, readiness, monitor, and runbook evidence. |
 | Reserved port compliance | API and production configs avoid `8080` and `8081`; Caddy owns public `80` and `443`. | `go test -count=1 ./backend/internal/config`; config tests `TestDefaultHTTPAddrAvoidsReservedLocalPorts` and `TestDeployRuntimeConfigAvoidsReservedLocalPorts`; `deploy/README.md`; `deploy/SECURITY.md`; `docs/DPDP_CONTROLS.md`. | [Setup Checklist](../NOVOTRON_AI_PILOT_VALIDATION_SCORECARD.md#setup-checklist): pilot deployment must use the documented network shape. | Green only with config tests and deploy config review. |
 
-## Evidence Log Template
-
-Copy this block into the release notes for each pilot release candidate:
+## Evidence Log - 2026-06-08 Release Candidate
 
 | Evidence | Result | Date | Operator | Artifact |
 |---|---|---|---|---|
-| `make restore-test` |  |  |  |  |
-| Off-server backup object and checksum |  |  |  |  |
-| `make e2e` |  |  |  |  |
-| `make ci` |  |  |  |  |
-| Uptime Kuma monitors live |  |  |  |  |
-| Pilot scorecard pre-pilot baseline complete |  |  |  |  |
+| `make restore-test` | Pass; restored the latest `pg_dump` backup into a throwaway `postgres:16` database and integrity SQL passed. Restored counts: `{"bills": 2152, "staff": 1566, "events": 5730, "outlets": 1399, "organizations": 1370}`. | 2026-06-08 | Codex | `.cache/backups/novotron-20260608T064134Z.sql.gz`; checksum `76797038693657fe34104e9e8e0ffe30c44d51793cca069b175f506a3a6cd642`. |
+| Off-server backup object and checksum | Pass for release-candidate tooling; backup runner now rejects placeholder offsite targets, requires `mc`/`mcli` when `BACKUP_REQUIRE_OFFSITE=true`, and copied the dump plus checksum to a separate S3-compatible target in the dev MinIO proof. Replace this with real provider object evidence before accepting production pilot traffic. | 2026-06-08 | Codex | `s3://novotron-offsite-proof/novotron/postgres/novotron-20260608T065120Z.sql.gz` (`22MiB`) and `.sha256` (`121B`); negative checks covered placeholder target and missing `mc`/`mcli`. |
+| `make e2e` | Pass; `backend/e2e/full_loop_test.go` `TestSeededDemoFullLoopE2E` proved owner login, device pairing, staff clock-in, POS sync, billing projection, alerts, task completion, digest, and notification path. | 2026-06-08 | Codex | Command output from release-candidate run. |
+| `make ci` | Pass; included gitleaks, govulncheck, format check, golangci-lint, `go test -count=1 ./...`, backend e2e, Flutter analyze/test, and Dart tests. | 2026-06-08 | Codex | Command output from release-candidate run. |
+| Tenant isolation and RLS | Pass. | 2026-06-08 | Codex | `go test -count=1 ./backend/internal/db`. |
+| AI narration validator and fallback | Pass. | 2026-06-08 | Codex | `go test -count=1 ./backend/internal/ai ./backend/internal/alerts`. |
+| Secrets clean | Pass. | 2026-06-08 | Codex | `make gitleaks`. |
+| GST IRN stub path | Pass. | 2026-06-08 | Codex | `go test -count=1 ./backend/internal/gst`. |
+| Subscription dunning never blocks POS | Pass. | 2026-06-08 | Codex | `go test -count=1 ./backend/cmd/api ./backend/internal/subscriptions ./backend/internal/billing ./backend/internal/sync`. |
+| Observability and sync health | Pass; tests cover sync-health behavior and `deploy/uptime-kuma/monitors.json` defines API health, API readiness, Grafana, and GlitchTip monitors. | 2026-06-08 | Codex | `go test -count=1 ./backend/cmd/api ./backend/internal/synchealth`; `deploy/uptime-kuma/monitors.json`. |
+| Reserved-port compliance | Pass; configs and docs keep the API on `8090` internally, reserve public traffic for Caddy on `80`/`443`, and avoid application binds on `8080`/`8081`. | 2026-06-08 | Codex | `go test -count=1 ./backend/internal/config`; `deploy/README.md`; `deploy/SECURITY.md`; `docs/DPDP_CONTROLS.md`. |
+| Backup shell syntax | Pass. | 2026-06-08 | Codex | `sh -n scripts/backup-walg.sh scripts/restore-test.sh`. |
+| Pilot scorecard pre-pilot baseline complete | Pending owner go/no-go; no live pilot outlet has been selected in this work order. | 2026-06-08 | Codex | To be completed from `NOVOTRON_AI_PILOT_VALIDATION_SCORECARD.md` before the first live pilot day. |

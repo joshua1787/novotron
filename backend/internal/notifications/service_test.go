@@ -629,6 +629,7 @@ func cleanupNotificationFixture(t *testing.T, ctx context.Context, conn *sql.DB,
 	t.Helper()
 
 	for _, query := range []string{
+		`DELETE FROM scheduled_job_runs WHERE org_id = $1`,
 		`DELETE FROM jobs WHERE org_id = $1`,
 		`DELETE FROM notification_deliveries WHERE org_id = $1`,
 		`DELETE FROM org_notification_settings WHERE org_id = $1`,

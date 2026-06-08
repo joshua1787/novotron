@@ -83,21 +83,14 @@ func TestSeedDemoIntegrationIdempotent(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	runs := [][]string{
+	for i, args := range [][]string{
 		nil,
-		{
-			"-database-url", dsn,
-			"-business-date", defaultDemoDate,
-		},
-	}
-	for i, args := range runs {
-		var output bytes.Buffer
-		err := run(ctx, args, &output)
-		if err != nil {
-			t.Fatalf("seed demo run %d: %v", i+1, err)
-		}
-		if !strings.Contains(output.String(), "owner@demo.novotron.ai") {
-			t.Fatalf("seed output = %q, want owner login", output.String())
+		{"-database-url", dsn, "-business-date", defaultDemoDate},
+	} {
+		runSeedDemoForTest(t, ctx, args, i+1)
+		if i == 0 {
+			insertStrayDemoBill(t, ctx, db)
+			insertStrayDemoStockEvent(t, ctx, db)
 		}
 	}
 
@@ -129,6 +122,74 @@ func TestSeedDemoIntegrationIdempotent(t *testing.T) {
 	assertSeedCount(t, ctx, db, "demo done task", 1, `SELECT count(*) FROM tasks WHERE org_id = $1 AND status = 'DONE'`, ids.Org)
 	assertSeedCount(t, ctx, db, "demo digest", 1, `SELECT count(*) FROM daily_digests WHERE org_id = $1 AND outlet_id = $2 AND business_date = DATE '2026-06-06'`, ids.Org, ids.Outlet)
 	assertSeedCount(t, ctx, db, "demo digest notification", 1, `SELECT count(*) FROM notification_deliveries WHERE org_id = $1 AND kind = 'DIGEST' AND source_digest_id = $2`, ids.Org, ids.Digest)
+}
+
+func runSeedDemoForTest(t *testing.T, ctx context.Context, args []string, runNumber int) {
+	t.Helper()
+
+	var output bytes.Buffer
+	if err := run(ctx, args, &output); err != nil {
+		t.Fatalf("seed demo run %d: %v", runNumber, err)
+	}
+	if !strings.Contains(output.String(), "owner@demo.novotron.ai") {
+		t.Fatalf("seed output = %q, want owner login", output.String())
+	}
+}
+
+func insertStrayDemoBill(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+
+	strayBillID := "92000000-0000-4000-8000-000000009999"
+	strayLineID := "92000000-0000-4000-8000-000000009998"
+	strayPaymentID := "92000000-0000-4000-8000-000000009997"
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO bills (
+			id, org_id, outlet_id, bill_number, staff_id, shift_session_id, status, payment_mode,
+			gross_minor, discount_minor, net_minor, value_before_minor, value_after_minor,
+			edited_after_payment, place_of_supply, created_at, paid_at, irn_status
+		)
+		VALUES ($1, $2, $3, 'STRAY-1', $4, $5, 'PAID', 'CASH', 1000, 0, 1000, 1000, 1000, false, 'KA', DATE '2026-06-07', DATE '2026-06-07', 'NA')
+		ON CONFLICT (id) DO UPDATE
+		SET bill_number = EXCLUDED.bill_number
+	`, strayBillID, ids.Org, ids.Outlet, ids.CashierStaff, ids.ShiftCashier); err != nil {
+		t.Fatalf("insert stray bill: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO bill_lines (
+			id, bill_id, org_id, menu_item_id, name, qty, rate_minor, hsn_sac_code,
+			taxable_minor, cgst_rate, cgst_minor, sgst_rate, sgst_minor, igst_rate, igst_minor, line_total_minor
+		)
+		VALUES ($1, $2, $3, $4, 'Stray item', 1, 1000, '996331', 1000, 0, 0, 0, 0, 0, 0, 1000)
+		ON CONFLICT (id) DO UPDATE
+		SET name = EXCLUDED.name
+	`, strayLineID, strayBillID, ids.Org, "92000000-0000-4000-8000-000000000030"); err != nil {
+		t.Fatalf("insert stray bill line: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO payments (id, bill_id, org_id, mode, amount_minor, ref, settled, created_at)
+		VALUES ($1, $2, $3, 'CASH', 1000, 'stray', true, DATE '2026-06-07')
+		ON CONFLICT (id) DO UPDATE
+		SET ref = EXCLUDED.ref
+	`, strayPaymentID, strayBillID, ids.Org); err != nil {
+		t.Fatalf("insert stray payment: %v", err)
+	}
+}
+
+func insertStrayDemoStockEvent(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO stock_events (id, org_id, outlet_id, ingredient_id, type, qty, ref, created_at)
+		VALUES (
+			'92000000-0000-4000-8000-000000009996', $1, $2,
+			'92000000-0000-4000-8000-000000000020', 'RECIPE_CONSUMED', '-1.0000',
+			'stray stock event', DATE '2026-06-07'
+		)
+		ON CONFLICT (id) DO UPDATE
+		SET ref = EXCLUDED.ref
+	`, ids.Org, ids.Outlet); err != nil {
+		t.Fatalf("insert stray stock event: %v", err)
+	}
 }
 
 func openSeedIntegrationDB(t *testing.T, ctx context.Context) (*sql.DB, string) {

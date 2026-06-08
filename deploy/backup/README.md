@@ -55,8 +55,16 @@ BACKUP_ENGINE=walg ./scripts/backup-walg.sh
 MinIO object data must replicate to a provider outside the primary VM account,
 for example Backblaze B2, Cloudflare R2, or another S3-compatible bucket. Keep
 the replication credentials in Docker secrets or a protected host env file.
+Production deployments must set `BACKUP_DRY_RUN=false`,
+`BACKUP_REQUIRE_OFFSITE=true`, and a non-placeholder `BACKUP_OFFSITE_TARGET`
+before pilot traffic is accepted.
 
-Suggested setup with `mc`:
+For `BACKUP_ENGINE=pg_dump`, the backup runner copies the dump and checksum to
+`BACKUP_OFFSITE_TARGET` when `BACKUP_REQUIRE_OFFSITE=true`. If the target uses an
+`s3://bucket/prefix` URL, set `OFFSITE_ENDPOINT`, `OFFSITE_ACCESS_KEY`,
+`OFFSITE_SECRET_KEY`, and optionally `OFFSITE_ALIAS`.
+
+Suggested MinIO replication setup with `mc`:
 
 ```sh
 mc alias set primary "$MINIO_ENDPOINT" "$MINIO_ACCESS_KEY" "$MINIO_SECRET_KEY"

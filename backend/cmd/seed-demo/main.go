@@ -490,6 +490,13 @@ func seedBills(ctx context.Context, tx *sql.Tx, businessDate time.Time) error {
 		cancelledBill("92000000-0000-4000-8000-000000000110", "D-1010", ids.CashierStaff, ids.ShiftCashier, "Veg Sandwich", 64000, businessDate.Add(16*time.Hour+15*time.Minute)),
 		cancelledBill("92000000-0000-4000-8000-000000000111", "D-1011", ids.CashierStaff, ids.ShiftCashier, "Filter Coffee", 52000, businessDate.Add(16*time.Hour+30*time.Minute)),
 	}
+	billIDs := make([]string, 0, len(bills))
+	for _, bill := range bills {
+		billIDs = append(billIDs, bill.ID)
+	}
+	if err := deleteUnseededDemoBills(ctx, tx, uuidArrayLiteral(billIDs...)); err != nil {
+		return err
+	}
 	for _, bill := range bills {
 		if err := exec(ctx, tx, "upsert bill "+bill.BillNumber, `
 			INSERT INTO bills (
@@ -549,6 +556,41 @@ func seedBills(ctx context.Context, tx *sql.Tx, businessDate time.Time) error {
 	return nil
 }
 
+func deleteUnseededDemoBills(ctx context.Context, tx *sql.Tx, seededBillIDs string) error {
+	if err := exec(ctx, tx, "delete unseeded demo payments", `
+		DELETE FROM payments
+		WHERE org_id = $1
+		  AND bill_id IN (
+			SELECT id
+			FROM bills
+			WHERE org_id = $1
+			  AND outlet_id = $2
+			  AND NOT (id = ANY($3::uuid[]))
+		  )
+	`, ids.Org, ids.Outlet, seededBillIDs); err != nil {
+		return err
+	}
+	if err := exec(ctx, tx, "delete unseeded demo bill lines", `
+		DELETE FROM bill_lines
+		WHERE org_id = $1
+		  AND bill_id IN (
+			SELECT id
+			FROM bills
+			WHERE org_id = $1
+			  AND outlet_id = $2
+			  AND NOT (id = ANY($3::uuid[]))
+		  )
+	`, ids.Org, ids.Outlet, seededBillIDs); err != nil {
+		return err
+	}
+	return exec(ctx, tx, "delete unseeded demo bills", `
+		DELETE FROM bills
+		WHERE org_id = $1
+		  AND outlet_id = $2
+		  AND NOT (id = ANY($3::uuid[]))
+	`, ids.Org, ids.Outlet, seededBillIDs)
+}
+
 func seedStockEvents(ctx context.Context, tx *sql.Tx, businessDate time.Time) error {
 	events := []struct {
 		ID           string
@@ -563,6 +605,18 @@ func seedStockEvents(ctx context.Context, tx *sql.Tx, businessDate time.Time) er
 		{ID: "92000000-0000-4000-8000-000000000203", IngredientID: "92000000-0000-4000-8000-000000000022", Type: "PURCHASE_IN", Qty: "9.0000", Ref: "demo morning paneer purchase", CreatedAt: businessDate.Add(8*time.Hour + 10*time.Minute)},
 		{ID: "92000000-0000-4000-8000-000000000204", IngredientID: "92000000-0000-4000-8000-000000000020", Type: "RECIPE_CONSUMED", Qty: "-19.2000", Ref: "demo POS consumption", CreatedAt: businessDate.Add(18*time.Hour + 10*time.Minute)},
 		{ID: "92000000-0000-4000-8000-000000000205", IngredientID: "92000000-0000-4000-8000-000000000022", Type: "STOCKTAKE", Qty: "3.0000", Ref: "demo stocktake gap", CreatedAt: businessDate.Add(21 * time.Hour)},
+	}
+	eventIDs := make([]string, 0, len(events))
+	for _, event := range events {
+		eventIDs = append(eventIDs, event.ID)
+	}
+	if err := exec(ctx, tx, "delete unseeded demo stock events", `
+		DELETE FROM stock_events
+		WHERE org_id = $1
+		  AND outlet_id = $2
+		  AND NOT (id = ANY($3::uuid[]))
+	`, ids.Org, ids.Outlet, uuidArrayLiteral(eventIDs...)); err != nil {
+		return err
 	}
 	for _, event := range events {
 		if err := exec(ctx, tx, "upsert stock event "+event.ID, `
@@ -961,6 +1015,10 @@ func menuItemID(name string) string {
 	default:
 		return "92000000-0000-4000-8000-000000000033"
 	}
+}
+
+func uuidArrayLiteral(values ...string) string {
+	return "{" + strings.Join(values, ",") + "}"
 }
 
 func marshalJSON(value any) (string, error) {

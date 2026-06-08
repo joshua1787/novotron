@@ -14,8 +14,100 @@ require_env() {
   fi
 }
 
+require_non_placeholder() {
+  name="$1"
+  value="$2"
+  if [ -z "$value" ]; then
+    log "$name is required"
+    exit 2
+  fi
+  case "$value" in
+    *replace-with*)
+      log "$name must be a non-placeholder offsite target"
+      exit 2
+      ;;
+  esac
+}
+
+join_path() {
+  base="$(printf '%s' "$1" | sed 's:/*$::')"
+  suffix="$(printf '%s' "$2" | sed 's:^/*::')"
+  printf '%s/%s' "$base" "$suffix"
+}
+
+minio_client() {
+  if command -v mc >/dev/null 2>&1; then
+    command -v mc
+    return 0
+  fi
+  if command -v mcli >/dev/null 2>&1; then
+    command -v mcli
+    return 0
+  fi
+  return 1
+}
+
+validate_pg_dump_offsite() {
+  if [ "${BACKUP_REQUIRE_OFFSITE:-false}" != "true" ]; then
+    return 0
+  fi
+
+  require_non_placeholder BACKUP_OFFSITE_TARGET "${BACKUP_OFFSITE_TARGET:-}"
+  if ! minio_client >/dev/null 2>&1; then
+    log "mc or mcli is required when BACKUP_REQUIRE_OFFSITE=true"
+    exit 2
+  fi
+  case "${BACKUP_OFFSITE_TARGET:-}" in
+    s3://*)
+      require_env OFFSITE_ENDPOINT
+      require_env OFFSITE_ACCESS_KEY
+      require_env OFFSITE_SECRET_KEY
+      ;;
+  esac
+}
+
+offsite_destination() {
+  target="$1"
+  case "$target" in
+    s3://*)
+      mc_bin="$(minio_client)"
+      alias_name="${OFFSITE_ALIAS:-novotron-offsite}"
+      bucket_path="${target#s3://}"
+      bucket="${bucket_path%%/*}"
+      prefix=""
+      if [ "$bucket_path" != "$bucket" ]; then
+        prefix="${bucket_path#*/}"
+      fi
+      "$mc_bin" alias set "$alias_name" "$OFFSITE_ENDPOINT" "$OFFSITE_ACCESS_KEY" "$OFFSITE_SECRET_KEY" >/dev/null
+      "$mc_bin" mb --ignore-existing "$alias_name/$bucket" >/dev/null
+      destination="$alias_name/$bucket"
+      if [ -n "$prefix" ]; then
+        destination="$(join_path "$destination" "$prefix")"
+      fi
+      printf '%s' "$destination"
+      ;;
+    *)
+      printf '%s' "$target"
+      ;;
+  esac
+}
+
+copy_pg_dump_offsite() {
+  dump_path="$1"
+  checksum_path="$2"
+  if [ "${BACKUP_REQUIRE_OFFSITE:-false}" != "true" ]; then
+    return 0
+  fi
+
+  destination="$(offsite_destination "$BACKUP_OFFSITE_TARGET")"
+  postgres_destination="$(join_path "$destination" postgres)"
+  mc_bin="$(minio_client)"
+  "$mc_bin" cp "$dump_path" "$checksum_path" "$postgres_destination/"
+}
+
 run_pg_dump() {
   require_env DATABASE_URL
+  validate_pg_dump_offsite
 
   backup_dir="${BACKUP_LOCAL_DIR:-.cache/backups}"
   timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -45,19 +137,20 @@ run_pg_dump() {
     sha256sum "$dump_path" > "$checksum_path"
   fi
 
-  if command -v mc >/dev/null 2>&1 && [ -n "${MINIO_ENDPOINT:-}" ] && [ -n "${MINIO_BUCKET:-}" ]; then
+  if mc_bin="$(minio_client)" && [ -n "${MINIO_ENDPOINT:-}" ] && [ -n "${MINIO_BUCKET:-}" ]; then
     require_env MINIO_ACCESS_KEY
     require_env MINIO_SECRET_KEY
     alias_name="${MINIO_ALIAS:-novotron-backup}"
-    mc alias set "$alias_name" "$MINIO_ENDPOINT" "${MINIO_ACCESS_KEY:-}" "${MINIO_SECRET_KEY:-}" >/dev/null
-    mc mb --ignore-existing "$alias_name/$MINIO_BUCKET" >/dev/null
-    mc cp "$dump_path" "$checksum_path" "$alias_name/$MINIO_BUCKET/postgres/"
+    "$mc_bin" alias set "$alias_name" "$MINIO_ENDPOINT" "${MINIO_ACCESS_KEY:-}" "${MINIO_SECRET_KEY:-}" >/dev/null
+    "$mc_bin" mb --ignore-existing "$alias_name/$MINIO_BUCKET" >/dev/null
+    "$mc_bin" cp "$dump_path" "$checksum_path" "$alias_name/$MINIO_BUCKET/postgres/"
   fi
 
   if [ "${BACKUP_REQUIRE_OFFSITE:-false}" = "true" ] && [ -z "${BACKUP_OFFSITE_TARGET:-}" ]; then
     log "BACKUP_REQUIRE_OFFSITE=true but BACKUP_OFFSITE_TARGET is empty"
     exit 2
   fi
+  copy_pg_dump_offsite "$dump_path" "$checksum_path"
 
   printf 'backup_created=%s checksum=%s offsite_target=%s\n' "$dump_path" "$checksum_path" "${BACKUP_OFFSITE_TARGET:-}"
 }
@@ -76,6 +169,7 @@ run_walg() {
   WALG_S3_PREFIX="$WALG_S3_PREFIX" wal-g backup-push "$PGDATA"
 
   if [ -n "${WALG_OFFSITE_S3_PREFIX:-}" ]; then
+    require_non_placeholder WALG_OFFSITE_S3_PREFIX "$WALG_OFFSITE_S3_PREFIX"
     WALG_S3_PREFIX="$WALG_OFFSITE_S3_PREFIX" wal-g backup-push "$PGDATA"
   elif [ "${BACKUP_REQUIRE_OFFSITE:-false}" = "true" ]; then
     log "BACKUP_REQUIRE_OFFSITE=true but WALG_OFFSITE_S3_PREFIX is empty"
