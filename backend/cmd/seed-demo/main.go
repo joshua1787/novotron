@@ -20,6 +20,7 @@ import (
 const (
 	adminDatabaseRole = "novotron_admin"
 	dateLayout        = time.DateOnly
+	defaultDemoDate   = "2026-06-06"
 )
 
 type seedConfig struct {
@@ -105,7 +106,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	fs.SetOutput(output)
 
 	databaseURL := fs.String("database-url", "", "admin Postgres URL; defaults to DATABASE_URL")
-	businessDate := fs.String("business-date", time.Now().UTC().Format(dateLayout), "demo business date in YYYY-MM-DD")
+	businessDate := fs.String("business-date", defaultDemoDate, "demo business date in YYYY-MM-DD")
 
 	if err := fs.Parse(args); err != nil {
 		return err

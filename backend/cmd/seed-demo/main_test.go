@@ -83,12 +83,16 @@ func TestSeedDemoIntegrationIdempotent(t *testing.T) {
 		_ = db.Close()
 	}()
 
-	for i := 0; i < 2; i++ {
-		var output bytes.Buffer
-		err := run(ctx, []string{
+	runs := [][]string{
+		nil,
+		{
 			"-database-url", dsn,
-			"-business-date", "2026-06-06",
-		}, &output)
+			"-business-date", defaultDemoDate,
+		},
+	}
+	for i, args := range runs {
+		var output bytes.Buffer
+		err := run(ctx, args, &output)
 		if err != nil {
 			t.Fatalf("seed demo run %d: %v", i+1, err)
 		}
